@@ -578,3 +578,40 @@ test('任務多選改到期日：選取模式（點列＝選取、全選逾期�
     assert.equal(await bar().count(), 0);
   });
 });
+
+test('新增任務：分類預設「代辦清單」（選項裡有才帶）、可以點掉改選別的；編輯既有任務不會被加上', { skip }, async () => {
+  await withApp({ demo: false }, async (a) => {
+    const { page, s } = a;
+    const be = s.backend;
+    const old = be.call('create_task', { '任務名稱': '舊任務', '狀態': '待辦', '分類': ['工作'] }).data.id;
+    const onChips = () => page.locator('.sheet .field:has(.lbl:text-is("分類")) .chip.on').allInnerTexts();
+    await a.login();
+    await a.go('tasks');
+    // 選項裡還沒有「代辦清單」：不預設任何分類
+    await page.click('.fab'); await page.waitForSelector('.sheet');
+    assert.deepEqual(await onChips(), []);
+    await page.click('.sheet [aria-label="關閉"]'); await page.waitForSelector('.sheet', { state: 'detached' });
+    // 加了「代辦清單」選項之後：新增時預設選起來
+    assert.ok(be.call('add_option', { field: '任務分類', value: '代辦清單' }).ok);
+    await page.reload(); await page.waitForSelector('.task-row');
+    await page.click('.fab'); await page.waitForSelector('.sheet');
+    assert.deepEqual(await onChips(), ['代辦清單']);
+    await page.fill('.sheet .field:has-text("任務名稱") input', '用預設分類');
+    await page.click('.sheet [data-testid=form-save]');
+    await page.waitForSelector('.sheet', { state: 'detached' });
+    // 另外改：點掉預設、改選「生活」
+    await page.click('.fab'); await page.waitForSelector('.sheet');
+    await page.fill('.sheet .field:has-text("任務名稱") input', '改選別的');
+    await page.click('.sheet .field:has(.lbl:text-is("分類")) .chip:text-is("代辦清單")');
+    await page.click('.sheet .field:has(.lbl:text-is("分類")) .chip:text-is("生活")');
+    await page.click('.sheet [data-testid=form-save]');
+    await page.waitForSelector('.sheet', { state: 'detached' });
+    await page.waitForFunction(() => document.querySelectorAll('.task-row').length === 3);
+    await page.waitForTimeout(600);
+    const by = Object.fromEntries(a.data().tasks.map((t) => [t['任務名稱'], t['分類']]));
+    assert.deepEqual(by['用預設分類'], ['代辦清單']); assert.deepEqual(by['改選別的'], ['生活']);
+    // 編輯既有任務：維持原本的分類
+    await page.click(`.task-row[data-id="${old}"] .item-main`); await page.waitForSelector('.sheet');
+    assert.deepEqual(await onChips(), ['工作']);
+  });
+});
