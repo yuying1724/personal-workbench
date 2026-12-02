@@ -11,6 +11,7 @@ const GROUPS = [
   { title: '任務', icon: 'tasks', fields: ['任務分類', '任務優先順序', '任務狀態', '重複頻率'] },
   { title: '專案', icon: 'folder', fields: ['專案狀態', '專案優先級'] },
   { title: '習慣', icon: 'fire', fields: ['習慣分類'] },
+  { title: '想看清單', icon: 'film', fields: ['片單類型', '片單平台'] },
 ];
 
 export function renderAdmin(root) {

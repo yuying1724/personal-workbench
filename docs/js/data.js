@@ -75,6 +75,7 @@ export async function reload(...bundles) {
 const RELOAD_AFTER = {
   course: ['course_bundle'], subscription: ['sub_bundle'], task: ['project_task_bundle'], task_status: ['project_task_bundle'], task_dues: ['project_task_bundle'], project: ['project_task_bundle'],
   habit: ['habit_bundle'], habit_log: ['habit_bundle'], diary: ['diary_bundle'], option: ['admin_bundle'], system: ['admin_bundle'],
+  watch: ['watch_bundle'], watch_fields: ['watch_bundle'],
 };
 
 /**

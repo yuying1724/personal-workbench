@@ -14,6 +14,7 @@ import * as push from './push.js';
 import { renderProjects, openProjectForm } from './views/projects.js';
 import { renderSubs, openSubForm } from './views/subs.js';
 import { renderCourses, openCourseForm } from './views/courses.js';
+import { renderWatch, openWatchForm } from './views/watch.js';
 import { renderAdmin } from './views/admin.js';
 import { renderSettings } from './views/settings.js';
 import { renderMore } from './views/more.js';
@@ -29,6 +30,7 @@ export const TABS = [
   { id: 'projects', label: '專案', sys: '專案', icon: 'folder', render: renderProjects, fab: () => openProjectForm(null) },
   { id: 'subs', label: '訂閱', sys: '訂閱服務', icon: 'cash', render: renderSubs, fab: () => openSubForm(null) },
   { id: 'courses', label: '課程', sys: '課程', icon: 'book', render: renderCourses, fab: () => openCourseForm(null) },
+  { id: 'watch', label: '想看清單', sys: '想看清單', icon: 'film', render: renderWatch, fab: () => openWatchForm(null) },
   { id: 'admin', label: '分類管理', icon: 'tags', render: renderAdmin, group: '後台管理' },
   { id: 'habit-admin', label: '習慣管理', icon: 'tools', render: renderHabitAdmin, group: '後台管理', fab: () => openHabitForm(null) },
   { id: 'settings', label: '設定', icon: 'gear', render: renderSettings },

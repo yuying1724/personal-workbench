@@ -146,6 +146,7 @@ class MockSheet {
     this.maxRows += n; // 新增的列沒有任何格式（比真實更嚴格：不繼承上一列）
     this.ss.insertedRows += n;
   }
+  insertColumnsAfter(after, n) { this.maxCols += n; }
   setFrozenRows(n) { this.frozen = n; }
   // 測試輔助：直接改儲存格（繞過格式轉換），模擬使用者手動編輯
   poke(r, c, v) { this._cell(r, c).v = v; this._cell(r, c).f = null; }

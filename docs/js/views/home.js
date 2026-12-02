@@ -8,6 +8,7 @@ import { taskRow } from './tasks.js';
 import { habitsByTime } from './habits.js';
 import { openDiaryForm } from './diary.js';
 import { projectSummary } from './projects.js';
+import { watchRow, watchStats } from './watch.js';
 
 function sectionHead(title, ic, href) {
   return h('a', { class: 'section-link', href }, icon(ic), h('span', { class: 'grow' }, title), icon('chevronRight'));
@@ -23,6 +24,8 @@ export function renderHome(root) {
     .sort((a, b) => (b['星標'] === true) - (a['星標'] === true) || (a['到期日'] || '').localeCompare(b['到期日'] || ''));
   const dueHabits = (d.habits || []).filter((hb) => hb['狀態'] !== '封存' && hb['今日應做'] && !hb['今日已完成']);
   const ps = projectSummary();
+  const watching = (d.watchlist || []).filter((w) => w['狀態'] === '在看');
+  const ws = d.watchStats || watchStats(d.watchlist);
 
   mount(root,
     pageHead('總覽'),
@@ -58,5 +61,12 @@ export function renderHome(root) {
 
     h('section', { class: 'section' },
       sectionHead(systemName('課程', '課程'), 'book', '#/courses'),
-      stats([['總課程數', cs.total ?? 0], ['平均進度', pct(cs.avgProgressPercent), '%'], ['已完成', cs.completed ?? 0, ` / ${cs.total ?? 0}`]])));
+      stats([['總課程數', cs.total ?? 0], ['平均進度', pct(cs.avgProgressPercent), '%'], ['已完成', cs.completed ?? 0, ` / ${cs.total ?? 0}`]])),
+
+    h('section', { class: 'section', 'data-testid': 'home-watch' },
+      sectionHead(systemName('想看清單', '想看清單'), 'film', '#/watch'),
+      stats([['想看', ws.want ?? 0], ['在看', ws.watching ?? 0], ['看完', ws.done ?? 0]]),
+      watching.length ? h('div', { class: 'card' }, h('h3', null, '正在看'),
+        h('ul', { class: 'list' }, watching.slice(0, 5).map((w) => h('li', null, watchRow(w)))),
+        watching.length > 5 ? h('a', { class: 'link-btn', href: '#/watch' }, `還有 ${watching.length - 5} 部，看全部`) : null) : null));
 }

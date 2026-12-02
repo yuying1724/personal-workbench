@@ -233,6 +233,23 @@ button.item:active, a.item:active { background: var(--accent-soft); }
 .course-main .chev { margin-left: 4px; }
 .open-link { flex: none; color: var(--accent-strong); text-decoration: none; }
 .open-link:hover, .open-link:active { background: var(--accent-soft); }
+/* 想看清單 */
+.watch-row { gap: 4px; padding: 0; }
+.watch-main { padding: 11px 2px; }
+.watch-row .ep-btn { flex: none; padding: 6px 10px; white-space: nowrap; }
+.watch-row .review { font-style: italic; }
+.icon-btn.accent, .accent-text { color: var(--accent-strong); }
+.icon-btn.accent { flex: none; }
+.stars { display: inline-flex; gap: 1px; vertical-align: -0.15em; }
+.stars svg.i { width: 1em; height: 1em; }
+svg.i.star-off { color: color-mix(in srgb, var(--sub) 45%, transparent); }
+.stars-input { display: flex; gap: 2px; }
+.star-btn { width: var(--tap); height: var(--tap); border: 0; background: none; border-radius: 10px; color: color-mix(in srgb, var(--sub) 55%, transparent); display: grid; place-items: center; }
+.star-btn svg.i { width: 28px; height: 28px; }
+.star-btn.on { color: var(--star); }
+.pick-box { text-align: center; padding: 14px 4px 6px; }
+.pick-name { font-size: 22px; font-weight: 700; line-height: 1.35; margin-bottom: 6px; overflow-wrap: anywhere; }
+.next-item { border-radius: 10px; }
 .input-btn { display: flex; gap: 8px; align-items: stretch; }
 .input-btn input { flex: 1; min-width: 0; }
 .input-btn .btn { flex: none; text-decoration: none; }

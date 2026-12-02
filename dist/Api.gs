@@ -223,7 +223,7 @@ var WbLogic = (function () {
  * 除了 ping / login，其他操作都要有效的工作階段碼（裝置授權碼＋PIN 登入後取得）。
  * 各模組的讀寫邏輯沿用 server/legacy.js（原本 Api.gs 的函式），這裡只負責驗證與分派。
  */
-var WB_VERSION = '2.10.0';
+var WB_VERSION = '2.11.0';
 var WbClock = { now: function () { return Date.now(); } };
 
 function WbFail(code, message, extra) {
@@ -246,6 +246,7 @@ var WbApi = (function () {
     projects: getProjects_, project_stats: getProjectStats_,
     habits: getHabits_, habit_stats: getHabitStats_,
     diaries: getDiaries_, diary_stats: getDiaryStats_,
+    watchlist: getWatchlist_, watch_stats: getWatchStats_, watch_bundle: getWatchBundle_,
     system_index: function () { return sheetToObjects_('系統索引'); },
     options: getOptions_, option_usage: getOptionUsage_,
     all: getAllData_,
@@ -269,6 +270,7 @@ var WbApi = (function () {
     create_project: createProject_, update_project: updateProject_, delete_project: deleteProject_,
     create_habit: createHabit_, update_habit: updateHabit_, delete_habit: deleteHabit_,
     create_diary: createDiary_, update_diary: updateDiary_, delete_diary: deleteDiary_,
+    create_watch: createWatch_, update_watch: updateWatch_, delete_watch: deleteWatch_, set_watch_fields: setWatchFields_,
     add_option: addOption_, rename_option: renameOption_, delete_option: deleteOption_,
     update_system: updateSystemIndex_,
   };
@@ -279,7 +281,7 @@ var WbApi = (function () {
   var RELOAD_AFTER = {
     course: 'course_bundle', subscription: 'sub_bundle', task: 'project_task_bundle', task_status: 'project_task_bundle', task_dues: 'project_task_bundle',
     project: 'project_task_bundle', habit: 'habit_bundle', habit_log: 'habit_bundle', diary: 'diary_bundle',
-    option: 'admin_bundle', system: 'admin_bundle',
+    option: 'admin_bundle', system: 'admin_bundle', watch: 'watch_bundle', watch_fields: 'watch_bundle',
   };
   function reloadFor(action) {
     if (action === 'rename_option') return null; // 改選項名稱會連動各模組，前端自己整包重抓
@@ -317,6 +319,7 @@ var WbApi = (function () {
   H.bootstrap = {
     fn: function (p, env) {
       WB_NO_PRELOAD_ = !!(p && p.noPreload);
+      wbWatchReady_(); // 想看清單的分頁／選項還沒建過就建（只有部署新版後第一次會真的動到試算表）
       var all;
       try { all = getAllData_(); } finally { WB_NO_PRELOAD_ = false; }
       all.meta = { version: WB_VERSION, device: env.device, sheetUrl: sheetUrl(), today: Utilities.formatDate(new Date(env.now), Session.getScriptTimeZone(), 'yyyy-MM-dd') };
@@ -1101,6 +1104,8 @@ function getAllData_() {
       habitStats: getHabitStats_(),
       diaries: getDiaries_(),
       diaryStats: getDiaryStats_(),
+      watchlist: getWatchlist_(),
+      watchStats: getWatchStats_(),
       options: getOptions_(),
       systemIndex: sheetToObjects_("系統索引")
     };
@@ -1162,17 +1167,24 @@ function withReadMemo_(fn, preload) {
 // 之後新增分頁（例如人員模組）要記得加進 WB_PRELOAD_SHEETS_，不加也能用，只是那幾張會逐張讀。
 var WB_PRELOAD_SHEETS_ = ["課程", "課程分類對照", "訂閱服務", "訂閱標籤對照", "任務", "任務分類對照", "子任務", "專案",
   "習慣", "習慣打卡紀錄", "日記", "日記發現清單", "系統索引", "設定"];
+// 後來才加的分頁：可能還沒建立（部署新版後第一次登入才會自動建），batchGet 要求不存在的分頁會整包失敗，所以分開列、失敗時退回只讀基本的
+var WB_PRELOAD_OPTIONAL_ = ["想看清單"];
 var WB_PRELOAD_ = null; // { 分頁名稱: values[][] }，只在 withReadMemo_ 區塊內有值
 var WB_NO_PRELOAD_ = false; // 請求帶 params.noPreload=true 可強制逐張讀（用來比對兩條路徑的結果是否一致）
 function wbPreloadAll_() {
   if (typeof Sheets === "undefined" || !Sheets || !Sheets.Spreadsheets || !Sheets.Spreadsheets.Values) return null;
   try {
     var id = SpreadsheetApp.getActiveSpreadsheet().getId();
-    var res = Sheets.Spreadsheets.Values.batchGet(id, {
-      ranges: WB_PRELOAD_SHEETS_.map(function (n) { return "'" + n + "'"; }),
-      valueRenderOption: "UNFORMATTED_VALUE",   // 數字就是數字（進度 0.5 不會變 "50%"）、布林就是布林
-      dateTimeRenderOption: "FORMATTED_STRING", // 日期依儲存格格式輸出成字串，下面 wbCellValue_ 再統一成 yyyy-MM-dd
-    });
+    var names = WB_PRELOAD_SHEETS_.concat(WB_PRELOAD_OPTIONAL_);
+    var fetch = function (list) {
+      return Sheets.Spreadsheets.Values.batchGet(id, {
+        ranges: list.map(function (n) { return "'" + n + "'"; }),
+        valueRenderOption: "UNFORMATTED_VALUE",   // 數字就是數字（進度 0.5 不會變 "50%"）、布林就是布林
+        dateTimeRenderOption: "FORMATTED_STRING", // 日期依儲存格格式輸出成字串，下面 wbCellValue_ 再統一成 yyyy-MM-dd
+      });
+    };
+    var res;
+    try { res = fetch(names); } catch (e1) { names = WB_PRELOAD_SHEETS_; res = fetch(names); }
     var out = {};
     (res.valueRanges || []).forEach(function (vr, i) {
       var rows = (vr.values || []).map(function (r) { return r.map(wbCellValue_); });
@@ -1181,7 +1193,7 @@ function wbPreloadAll_() {
       rows.forEach(function (r) { if (r.length > width) width = r.length; });
       rows.forEach(function (r) { while (r.length < width) r.push(""); });
       if (!rows.length) rows.push([""]);
-      out[WB_PRELOAD_SHEETS_[i]] = rows;
+      out[names[i]] = rows;
     });
     return out;
   } catch (err) {
@@ -2345,6 +2357,193 @@ function deleteDiary_(p) {
   return { success: true, id: id };
 }
 
+// ---------------- 想看清單（電影／影集／動畫…） ----------------
+// 分頁「想看清單」：A 片單ID、B 名稱、C 類型、D 狀態、E 優先順序、F 平台、G 看到第幾集、H 總集數、I 評分、J 心得、
+// K 連結、L 備註、M 建立時間、N 更新時間、O 看完日期。
+// 類型／平台的選項在「設定」分頁的「片單類型」「片單平台」兩欄（分類管理可以增減、改名）；狀態與優先順序是固定的。
+// 這個模組是後來才加的：分頁、設定欄位、系統索引那一列都由 wbEnsureWatchlist_() 自動建立（登入載入資料時檢查一次）。
+var WB_WATCH_SHEET_ = "想看清單";
+var WB_WATCH_HEADERS_ = ["片單ID", "名稱", "類型", "狀態", "優先順序", "平台", "看到第幾集", "總集數", "評分", "心得", "連結", "備註", "建立時間", "更新時間", "看完日期"];
+var WB_WATCH_STATUSES_ = ["想看", "在看", "看完", "不看了"];
+var WB_WATCH_PRIORITIES_ = ["高", "中", "低"];
+var WB_WATCH_OPTION_DEFAULTS_ = {
+  "片單類型": ["電影", "影集", "動畫", "綜藝", "紀錄片"],
+  "片單平台": ["Netflix", "Disney+", "動畫瘋", "YouTube", "電影院"]
+};
+var WB_WATCH_READY_PROP_ = "WATCHLIST_READY";
+
+// 缺什麼補什麼（可以重複呼叫）：分頁＋表頭、「設定」的兩欄選項（含預設值）、系統索引的一列。回傳分頁
+function wbEnsureWatchlist_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(WB_WATCH_SHEET_);
+  if (!sheet) {
+    sheet = ss.insertSheet(WB_WATCH_SHEET_, ss.getSheets().length);
+    if (sheet.getMaxColumns() < WB_WATCH_HEADERS_.length) sheet.insertColumnsAfter(sheet.getMaxColumns(), WB_WATCH_HEADERS_.length - sheet.getMaxColumns());
+    sheet.getRange(1, 1, 1, WB_WATCH_HEADERS_.length).setValues([WB_WATCH_HEADERS_]);
+    sheet.setFrozenRows(1);
+  }
+  var opt = getSheet_("設定");
+  var lastCol = opt.getLastColumn();
+  var headers = lastCol ? opt.getRange(1, 1, 1, lastCol).getValues()[0] : [];
+  Object.keys(WB_WATCH_OPTION_DEFAULTS_).forEach(function (field) {
+    if (headers.indexOf(field) !== -1) return;
+    lastCol += 1;
+    if (lastCol > opt.getMaxColumns()) opt.insertColumnsAfter(opt.getMaxColumns(), 1);
+    var values = [field].concat(WB_WATCH_OPTION_DEFAULTS_[field]);
+    if (values.length > opt.getMaxRows()) opt.insertRowsAfter(opt.getMaxRows(), values.length - opt.getMaxRows());
+    opt.getRange(1, lastCol, values.length, 1).setValues(values.map(function (v) { return [v]; }));
+  });
+  var idx = getSheet_("系統索引");
+  var rows = idx.getDataRange().getValues();
+  var has = rows.some(function (r, i) { return i > 0 && r[2] === WB_WATCH_SHEET_; });
+  if (!has) idx.appendRow(["想看清單", "🎬", WB_WATCH_SHEET_]);
+  PropertiesService.getScriptProperties().setProperty(WB_WATCH_READY_PROP_, "1");
+  return sheet;
+}
+// 登入載入資料（bootstrap）時呼叫：還沒建過才建，建過就只是讀一個指令碼屬性。失敗不影響其他模組
+function wbWatchReady_() {
+  try {
+    if (PropertiesService.getScriptProperties().getProperty(WB_WATCH_READY_PROP_) === "1") return;
+    var lock = LockService.getScriptLock();
+    lock.waitLock(20000);
+    try { wbEnsureWatchlist_(); } finally { lock.releaseLock(); }
+  } catch (err) {
+    Logger.log("建立想看清單失敗：" + err);
+  }
+}
+function wbWatchSheet_() {
+  return SpreadsheetApp.getActiveSpreadsheet().getSheetByName(WB_WATCH_SHEET_) || wbEnsureWatchlist_();
+}
+
+function wbNumOrBlank_(v) {
+  if (v === "" || v === null || v === undefined) return "";
+  var n = Number(v);
+  return isNaN(n) ? "" : n;
+}
+
+function getWatchlist_() { return wbMemo_("watchlist", getWatchlistUncached_); }
+function getWatchlistUncached_() {
+  var preloaded = WB_PRELOAD_ && Object.prototype.hasOwnProperty.call(WB_PRELOAD_, WB_WATCH_SHEET_);
+  if (!preloaded && !SpreadsheetApp.getActiveSpreadsheet().getSheetByName(WB_WATCH_SHEET_)) return []; // 分頁還沒建立
+  var rows = sheetToObjects_(WB_WATCH_SHEET_);
+  rows.forEach(function (w) {
+    w["看到第幾集"] = wbNumOrBlank_(w["看到第幾集"]);
+    w["總集數"] = wbNumOrBlank_(w["總集數"]);
+    w["評分"] = wbNumOrBlank_(w["評分"]);
+    ["名稱", "類型", "狀態", "優先順序", "平台", "心得", "連結", "備註"].forEach(function (k) { if (w[k] === null || w[k] === undefined) w[k] = ""; else if (typeof w[k] !== "string") w[k] = String(w[k]); });
+    if (!w["狀態"]) w["狀態"] = "想看";
+  });
+  return rows;
+}
+function getWatchStats_() {
+  var list = getWatchlist_();
+  var by = { "想看": 0, "在看": 0, "看完": 0, "不看了": 0 };
+  list.forEach(function (w) { if (by[w["狀態"]] !== undefined) by[w["狀態"]]++; });
+  return { total: list.length, want: by["想看"], watching: by["在看"], done: by["看完"], dropped: by["不看了"] };
+}
+function getWatchBundle_() {
+  return withReadMemo_(function () { return { watchlist: getWatchlist_(), watchStats: getWatchStats_() }; });
+}
+
+// 檢查並整理前端送來的欄位（新增／整筆修改共用）
+function wbWatchClean_(p) {
+  var name = (p["名稱"] === null || p["名稱"] === undefined ? "" : String(p["名稱"])).trim();
+  if (!name) throw new Error("請填名稱");
+  var status = p["狀態"] || "想看";
+  if (WB_WATCH_STATUSES_.indexOf(status) === -1) throw new Error("狀態不正確：" + status);
+  var pri = p["優先順序"] || "";
+  if (pri && WB_WATCH_PRIORITIES_.indexOf(pri) === -1) throw new Error("優先順序不正確：" + pri);
+  return {
+    name: name, type: p["類型"] || "", status: status, pri: pri, platform: p["平台"] || "",
+    ep: wbWatchCount_(p["看到第幾集"], "看到第幾集"), total: wbWatchCount_(p["總集數"], "總集數"), rating: wbWatchRating_(p["評分"]),
+    review: p["心得"] || "", link: p["連結"] || "", note: p["備註"] || ""
+  };
+}
+function wbWatchCount_(v, label) {
+  if (v === "" || v === null || v === undefined) return "";
+  var n = Number(v);
+  if (isNaN(n) || n < 0 || Math.floor(n) !== n || n > 100000) throw new Error(label + "請填 0 以上的整數");
+  return n;
+}
+function wbWatchRating_(v) {
+  if (v === "" || v === null || v === undefined || Number(v) === 0) return "";
+  var n = Number(v);
+  if (isNaN(n) || n < 1 || n > 5 || Math.floor(n) !== n) throw new Error("評分請填 1～5");
+  return n;
+}
+// 看完日期：變成「看完」的那天記下來（已經有就保留）；不是看完就清空
+function wbWatchDoneDate_(status, existing) {
+  if (status !== "看完") return "";
+  var e = normalizeDate_(existing);
+  return e ? e : formatYmd_(new Date());
+}
+
+function createWatch_(p) {
+  var c = wbWatchClean_(p);
+  var sheet = wbWatchSheet_();
+  var id = nextId_(sheet, "W");
+  var now = new Date();
+  if (c.status === "看完" && c.total !== "" && c.ep === "") c.ep = c.total;
+  sheet.appendRow(wbSafeRow_([
+    id, wbText_(c.name), wbText_(c.type), c.status, c.pri, wbText_(c.platform), c.ep, c.total, c.rating,
+    wbText_(c.review), wbText_(c.link), wbText_(c.note), now, now, wbWatchDoneDate_(c.status, "")
+  ]));
+  return { success: true, id: id };
+}
+
+function updateWatch_(p) {
+  var id = p["片單ID"];
+  if (!id) throw new Error("缺少片單ID");
+  var c = wbWatchClean_(p);
+  var sheet = wbWatchSheet_();
+  var row = findRowByIdText_(sheet, id);
+  if (row === -1) throw new Error("找不到這一筆：" + id);
+  var existing = sheet.getRange(row, 1, 1, WB_WATCH_HEADERS_.length).getValues()[0];
+  sheet.getRange(row, 2, 1, WB_WATCH_HEADERS_.length - 1).setValues([wbSafeRow_([
+    wbText_(c.name), wbText_(c.type), c.status, c.pri, wbText_(c.platform), c.ep, c.total, c.rating,
+    wbText_(c.review), wbText_(c.link), wbText_(c.note), existing[12], new Date(), wbWatchDoneDate_(c.status, existing[14])
+  ])]);
+  return { success: true, id: id };
+}
+
+// 只改幾個欄位（列表上的「+1 集」、改狀態、看完評分用）：沒給的欄位不動，不會用這台裝置的舊資料蓋掉別台改過的內容
+function setWatchFields_(p) {
+  var id = p["片單ID"];
+  if (!id) throw new Error("缺少片單ID");
+  var sheet = wbWatchSheet_();
+  var row = findRowByIdText_(sheet, id);
+  if (row === -1) throw new Error("找不到這一筆：" + id);
+  var ex = sheet.getRange(row, 1, 1, WB_WATCH_HEADERS_.length).getValues()[0];
+  var has = function (k) { return Object.prototype.hasOwnProperty.call(p, k); };
+  var prevStatus = ex[3] || "想看";
+  var status = prevStatus;
+  if (has("狀態")) {
+    if (WB_WATCH_STATUSES_.indexOf(p["狀態"]) === -1) throw new Error("狀態不正確：" + p["狀態"]);
+    status = p["狀態"];
+    sheet.getRange(row, 4).setValue(status);
+  }
+  if (has("優先順序")) {
+    if (p["優先順序"] && WB_WATCH_PRIORITIES_.indexOf(p["優先順序"]) === -1) throw new Error("優先順序不正確：" + p["優先順序"]);
+    sheet.getRange(row, 5).setValue(p["優先順序"] || "");
+  }
+  var total = wbNumOrBlank_(ex[7]);
+  if (has("看到第幾集")) sheet.getRange(row, 7).setValue(wbWatchCount_(p["看到第幾集"], "看到第幾集"));
+  else if (status === "看完" && prevStatus !== "看完" && total !== "") sheet.getRange(row, 7).setValue(total); // 標成看完：有總集數就把進度補滿
+  if (has("評分")) sheet.getRange(row, 9).setValue(wbWatchRating_(p["評分"]));
+  if (has("心得")) sheet.getRange(row, 10).setValue(wbText_(p["心得"] || ""));
+  sheet.getRange(row, 14).setValue(new Date());
+  if (has("狀態")) sheet.getRange(row, 15).setValue(wbWatchDoneDate_(status, ex[14]));
+  return { success: true, id: id };
+}
+
+function deleteWatch_(p) {
+  var id = p["片單ID"];
+  if (!id) throw new Error("缺少片單ID");
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(WB_WATCH_SHEET_);
+  if (sheet) deleteRowsWhereIdEquals_(sheet, id);
+  return { success: true, id: id };
+}
+
 // ---------------- 設定（下拉選項） ----------------
 
 // 把「設定」分頁每一欄轉成 { 欄名: [選項, 選項, ...] }，給前端的新增/編輯表單用
@@ -2621,7 +2820,9 @@ var CASCADE_TARGETS_ = {
   "重複頻率": [{ sheet: "任務", col: "G" }],
   "專案狀態": [{ sheet: "專案", col: "E" }],
   "專案優先級": [{ sheet: "專案", col: "F" }],
-  "習慣分類": [{ sheet: "習慣", col: "F" }]
+  "習慣分類": [{ sheet: "習慣", col: "F" }],
+  "片單類型": [{ sheet: "想看清單", col: "C" }],
+  "片單平台": [{ sheet: "想看清單", col: "F" }]
 };
 
 // 依欄位名稱（例如「平台」）找出它在「設定」分頁是第幾欄
@@ -2667,7 +2868,9 @@ function getOptionUsage_() {
     "重複頻率": count(tasks, "重複規則", false),
     "專案狀態": count(projects, "狀態", false),
     "專案優先級": count(projects, "優先級", false),
-    "習慣分類": count(habits, "分類", false)
+    "習慣分類": count(habits, "分類", false),
+    "片單類型": count(getWatchlist_(), "類型", false),
+    "片單平台": count(getWatchlist_(), "平台", false)
   };
 }
 

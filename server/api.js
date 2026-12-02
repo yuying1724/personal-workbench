@@ -4,7 +4,7 @@
  * 除了 ping / login，其他操作都要有效的工作階段碼（裝置授權碼＋PIN 登入後取得）。
  * 各模組的讀寫邏輯沿用 server/legacy.js（原本 Api.gs 的函式），這裡只負責驗證與分派。
  */
-var WB_VERSION = '2.10.0';
+var WB_VERSION = '2.11.0';
 var WbClock = { now: function () { return Date.now(); } };
 
 function WbFail(code, message, extra) {
@@ -27,6 +27,7 @@ var WbApi = (function () {
     projects: getProjects_, project_stats: getProjectStats_,
     habits: getHabits_, habit_stats: getHabitStats_,
     diaries: getDiaries_, diary_stats: getDiaryStats_,
+    watchlist: getWatchlist_, watch_stats: getWatchStats_, watch_bundle: getWatchBundle_,
     system_index: function () { return sheetToObjects_('系統索引'); },
     options: getOptions_, option_usage: getOptionUsage_,
     all: getAllData_,
@@ -50,6 +51,7 @@ var WbApi = (function () {
     create_project: createProject_, update_project: updateProject_, delete_project: deleteProject_,
     create_habit: createHabit_, update_habit: updateHabit_, delete_habit: deleteHabit_,
     create_diary: createDiary_, update_diary: updateDiary_, delete_diary: deleteDiary_,
+    create_watch: createWatch_, update_watch: updateWatch_, delete_watch: deleteWatch_, set_watch_fields: setWatchFields_,
     add_option: addOption_, rename_option: renameOption_, delete_option: deleteOption_,
     update_system: updateSystemIndex_,
   };
@@ -60,7 +62,7 @@ var WbApi = (function () {
   var RELOAD_AFTER = {
     course: 'course_bundle', subscription: 'sub_bundle', task: 'project_task_bundle', task_status: 'project_task_bundle', task_dues: 'project_task_bundle',
     project: 'project_task_bundle', habit: 'habit_bundle', habit_log: 'habit_bundle', diary: 'diary_bundle',
-    option: 'admin_bundle', system: 'admin_bundle',
+    option: 'admin_bundle', system: 'admin_bundle', watch: 'watch_bundle', watch_fields: 'watch_bundle',
   };
   function reloadFor(action) {
     if (action === 'rename_option') return null; // 改選項名稱會連動各模組，前端自己整包重抓
@@ -98,6 +100,7 @@ var WbApi = (function () {
   H.bootstrap = {
     fn: function (p, env) {
       WB_NO_PRELOAD_ = !!(p && p.noPreload);
+      wbWatchReady_(); // 想看清單的分頁／選項還沒建過就建（只有部署新版後第一次會真的動到試算表）
       var all;
       try { all = getAllData_(); } finally { WB_NO_PRELOAD_ = false; }
       all.meta = { version: WB_VERSION, device: env.device, sheetUrl: sheetUrl(), today: Utilities.formatDate(new Date(env.now), Session.getScriptTimeZone(), 'yyyy-MM-dd') };

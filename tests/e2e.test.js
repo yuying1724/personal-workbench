@@ -709,3 +709,155 @@ test('購物任務的取貨地點：選「購物」才出現（預設的代辦�
     await saved('[取貨-711]喉糖');
   });
 });
+
+test('想看清單：新增（只有名稱必填、集數想記才記）、依優先順序排、+1 集、看完評分後接著挑下一部、幫我挑一部、類型篩選、總覽的「正在看」', { skip }, async () => {
+  await withApp({ demo: false }, async (a) => {
+    const { page } = a;
+    const until = async (fn, msg) => { for (let i = 0; i < 60; i++) { if (fn()) return; await page.waitForTimeout(100); } assert.fail(msg || '等不到後端資料更新'); };
+    const item = (name) => a.data().watchlist.find((w) => w['名稱'] === name);
+    const row = (name) => page.locator(`.watch-row:has-text("${name}")`);
+    const add = async (name, o = {}) => {
+      await page.click('.fab');
+      await page.waitForSelector('.sheet');
+      await page.fill('.sheet .field:has-text("名稱") input', name);
+      if (o.type) await page.selectOption('.sheet .field:has-text("類型") select', o.type);
+      if (o.platform) await page.selectOption('.sheet .field:has-text("在哪裡看") select', o.platform);
+      if (o.status) await page.click(`.sheet .field:has-text("狀態") .seg button:has-text("${o.status}")`);
+      if (o.pri) await page.click(`.sheet .field:has-text("優先順序") .seg button:text-is("${o.pri}")`);
+      if (o.ep !== undefined) await page.fill('.sheet .field:has-text("看到第幾集") input', String(o.ep));
+      if (o.total !== undefined) await page.fill('.sheet .field:has-text("總集數") input', String(o.total));
+      if (o.link) await page.fill('.sheet input[type=url]', o.link);
+      await page.click('.sheet [data-testid=form-save]');
+      await page.waitForSelector('.sheet', { state: 'detached' });
+      await until(() => item(name), `「${name}」沒有存進後端`);
+    };
+    await a.login();
+    // 手機：從「更多」進來
+    await a.go('more');
+    await page.click('.main a.item:has-text("想看清單")');
+    await page.waitForSelector('.page-head h1:has-text("想看清單")');
+    await page.waitForSelector('.empty:has-text("還沒有東西")');
+    assert.equal(await page.locator('[data-testid=watch-pick]').count(), 0, '清單是空的時候不顯示「幫我挑一部」');
+
+    // 名稱必填；狀態是「想看」時不顯示集數欄位，切到「在看」才出現
+    await page.click('.fab');
+    await page.waitForSelector('.sheet');
+    await page.click('.sheet [data-testid=form-save]');
+    await page.waitForSelector('.sheet .notice.bad:has-text("請填名稱")');
+    assert.equal(await page.locator('.sheet .field:has-text("看到第幾集")').isVisible(), false);
+    await page.click('.sheet .field:has-text("狀態") .seg button:has-text("在看")');
+    assert.equal(await page.locator('.sheet .field:has-text("看到第幾集")').isVisible(), true);
+    assert.equal(await page.locator('.sheet .field:has-text("評分")').isVisible(), false);
+    await page.fill('.sheet .field:has-text("名稱") input', '黑暗榮耀');
+    await page.fill('.sheet .field:has-text("看到第幾集") input', '9');
+    await page.fill('.sheet .field:has-text("總集數") input', '8');
+    await page.click('.sheet [data-testid=form-save]');
+    await page.waitForSelector('.sheet .notice.bad:has-text("不能超過總集數")');
+    await page.fill('.sheet .field:has-text("看到第幾集") input', '6');
+    await page.selectOption('.sheet .field:has-text("類型") select', '影集');
+    await page.click('.sheet [data-testid=form-save]');
+    await page.waitForSelector('.sheet', { state: 'detached' });
+    await until(() => item('黑暗榮耀'));
+    assert.equal(item('黑暗榮耀')['看到第幾集'], 6);
+    assert.equal(item('黑暗榮耀')['狀態'], '在看');
+
+    await add('奧本海默', { type: '電影', pri: '低' });
+    await add('葬送的芙莉蓮', { type: '動畫', pri: '高', link: 'https://example.com/frieren' });
+    await add('沙丘', { type: '電影' });
+    await add('怪奇物語', { type: '影集', pri: '中', platform: 'Netflix' });
+    // 想看：高 → 中 → 低 → 沒設定
+    assert.deepEqual(await page.locator('[data-group="想看"] .watch-row .t').allInnerTexts(), ['葬送的芙莉蓮', '怪奇物語', '奧本海默', '沙丘']);
+    assert.equal(await row('葬送的芙莉蓮').locator('[data-testid=watch-open]').getAttribute('href'), 'https://example.com/frieren');
+    assert.equal(await row('沙丘').locator('[data-testid=watch-open]').count(), 0);
+
+    // +1 集：有記集數的才有按鈕；進度條跟著動
+    assert.match(await row('黑暗榮耀').locator('.progress .num').innerText(), /6 \/ 8/);
+    await row('黑暗榮耀').locator('[data-testid=watch-plus]').click();
+    await page.waitForSelector('.watch-row:has-text("黑暗榮耀") .progress .num:has-text("7 / 8")');
+    await until(() => item('黑暗榮耀')['看到第幾集'] === 7);
+    // 沒記集數的：按「開始看」只換狀態，沒有 +1 集
+    await row('沙丘').locator('[data-testid=watch-start]').click();
+    await page.waitForSelector('[data-group="在看"] .watch-row:has-text("沙丘")');
+    assert.equal(await row('沙丘').locator('[data-testid=watch-plus]').count(), 0);
+    assert.equal(await row('沙丘').locator('[data-testid=watch-done]').count(), 1);
+    await until(() => item('沙丘')['狀態'] === '在看');
+
+    // 看到最後一集：自動跳出評分；存了之後問「接下來看什麼？」
+    await row('黑暗榮耀').locator('[data-testid=watch-plus]').click();
+    await page.waitForSelector('[data-testid=finish-sheet]');
+    assert.match(await page.locator('.sheet').innerText(), /最後一集看完了/);
+    await page.click('[data-testid=finish-stars] [data-star="4"]');
+    await page.fill('.sheet textarea', '復仇爽片');
+    await page.click('[data-testid=finish-save]');
+    await page.waitForSelector('[data-testid=next-sheet]');
+    assert.deepEqual(await page.locator('[data-testid=next-item] .t').allInnerTexts(), ['葬送的芙莉蓮', '怪奇物語', '奧本海默']);
+    await page.click('[data-testid=next-item]:has-text("怪奇物語")');
+    await page.waitForSelector('.sheet', { state: 'detached' });
+    await page.waitForSelector('[data-group="在看"] .watch-row:has-text("怪奇物語")');
+    await until(() => item('黑暗榮耀')['狀態'] === '看完' && item('怪奇物語')['狀態'] === '在看');
+    const done = item('黑暗榮耀');
+    assert.equal(done['評分'], 4);
+    assert.equal(done['心得'], '復仇爽片');
+    assert.equal(done['看到第幾集'], 8);
+    assert.match(done['看完日期'], /^\d{4}-\d{2}-\d{2}$/);
+    // 看完的預設收合，點開看得到星星與心得
+    assert.equal(await page.locator('[data-group="看完"] .watch-row').count(), 0);
+    assert.match(await page.locator('[data-group="看完"] .group-head').innerText(), /看完\s*（1）/);
+    await page.click('[data-group="看完"] .group-head');
+    await page.waitForSelector('[data-group="看完"] .watch-row:has-text("復仇爽片")');
+    assert.equal(await page.locator('[data-group="看完"] .watch-row .stars svg.star').count(), 4);
+    assert.deepEqual(await page.locator('.stat .v').allInnerTexts(), ['2', '2', '1']);
+
+    // 「看完」按鈕 → 不評分也可以；沒有集數的就只換狀態
+    await row('沙丘').locator('[data-testid=watch-done]').click();
+    await page.waitForSelector('[data-testid=finish-sheet]');
+    await page.click('[data-testid=finish-skip]');
+    await page.waitForSelector('[data-testid=next-sheet]');
+    await page.click('.sheet button:has-text("先不用")');
+    await page.waitForSelector('.sheet', { state: 'detached' });
+    await until(() => item('沙丘')['狀態'] === '看完');
+    assert.equal(item('沙丘')['評分'], '');
+    assert.equal(item('沙丘')['看到第幾集'], '');
+
+    // 幫我挑一部：從想看的抽；換一部不會抽到同一部；就看這部 → 在看
+    await page.click('[data-testid=watch-pick]');
+    await page.waitForSelector('[data-testid=pick-sheet]');
+    const first = await page.locator('[data-testid=pick-name]').innerText();
+    assert.ok(['葬送的芙莉蓮', '奧本海默'].includes(first), first);
+    await page.click('[data-testid=pick-again]');
+    const second = await page.locator('[data-testid=pick-name]').innerText();
+    assert.notEqual(second, first);
+    await page.click('[data-testid=pick-go]');
+    await page.waitForSelector(`[data-group="在看"] .watch-row:has-text("${second}")`);
+    await until(() => item(second)['狀態'] === '在看');
+
+    // 類型篩選：幫我挑一部只在篩選後的範圍裡抽
+    await page.click('.chip-filter .chip[data-type="電影"]');
+    await page.waitForFunction(() => !document.querySelector('.watch-row') || [...document.querySelectorAll('.count')].some((e) => /共 2 \/ 5/.test(e.textContent)));
+    assert.match(await page.locator('.count').innerText(), /共 2 \/ 5 筆/);
+    await page.click('.chip-filter .chip[data-type="電影"]');
+
+    // 編輯：把在看的改回想看、刪除
+    await row('怪奇物語').locator('.watch-main').click();
+    await page.waitForSelector('.sheet');
+    assert.equal(await page.inputValue('.sheet .field:has-text("名稱") input'), '怪奇物語');
+    assert.equal(await page.inputValue('.sheet .field:has-text("在哪裡看") select'), 'Netflix');
+    await page.click('.sheet button[aria-label="刪除"]');
+    await page.click('.sheet button:has-text("刪除") >> nth=-1');
+    await until(() => !item('怪奇物語'));
+    assert.equal(a.data().watchStats.total, 4);
+    await page.waitForSelector('.sheet', { state: 'detached' });
+    await page.waitForTimeout(300); // 視窗關閉時會 history.back()，等它做完再換頁
+
+    // 總覽：有「想看清單」區塊與正在看的
+    await a.go('home');
+    await page.waitForSelector('[data-testid=home-watch]');
+    assert.match(await page.locator('[data-testid=home-watch]').innerText(), /正在看/);
+    assert.equal(await page.locator('[data-testid=home-watch] .watch-row').count(), 1);
+    await page.locator('[data-testid=home-watch]').scrollIntoViewIfNeeded();
+    // 分類管理：有片單類型／平台兩張卡
+    await a.go('admin');
+    await page.waitForSelector('.option-card:has-text("片單類型")');
+    await page.waitForSelector('.option-card:has-text("片單平台")');
+  });
+});

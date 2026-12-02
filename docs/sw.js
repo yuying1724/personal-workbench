@@ -1,7 +1,7 @@
 /* Service Worker（由 tools/build-web.js 自動產生，請勿直接編輯）
  * 讓網站可以安裝成 App，離線時至少能開啟外殼。
  * 策略：同網域的檔案「快取優先」（安裝時整批存好這一版），改版時整批換新；呼叫後端 API（跨網域 POST）完全不經過快取。 */
-const VERSION = 'wb-ef34cd8427';
+const VERSION = 'wb-56b1ce2ff7';
 const SHELL = [
   "./",
   "config.js",
@@ -35,6 +35,7 @@ const SHELL = [
   "js/views/settings.js",
   "js/views/subs.js",
   "js/views/tasks.js",
+  "js/views/watch.js",
   "manifest.webmanifest"
 ];
 // 推播通知用的小倉庫（跟版本無關、改版不清掉）：頁面在開啟通知時把「後端網址」和「裝置摘要碼」放進來，收到推播時用它去拿摘要
