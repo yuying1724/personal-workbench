@@ -186,7 +186,23 @@ var WbLogic = (function () {
     return null;
   }
 
+  // ---------- 取貨任務的名稱格式：「[取貨-地點]品名」 ----------
+  /** 拆開「[取貨-地點]品名」→ { loc, item }；不是這個格式（包含沒寫地點的「[取貨]…」）回 null */
+  function parsePickup(name) {
+    var m = /^\[取貨-([^\]]+)\]\s*([\s\S]*)$/.exec(String(name || ''));
+    if (!m || !m[1].trim()) return null;
+    return { loc: m[1].trim(), item: m[2].trim() };
+  }
+  function composePickup(loc, item) { return '[取貨-' + String(loc || '').trim() + ']' + String(item || '').trim(); }
+  /** 從現有任務整理出用過的取貨地點：用越多次的排越前面，次數一樣照筆畫／字母 */
+  function pickupLocations(tasks) {
+    var count = {};
+    (tasks || []).forEach(function (t) { var p = parsePickup(t['任務名稱']); if (p) count[p.loc] = (count[p.loc] || 0) + 1; });
+    return Object.keys(count).sort(function (a, b) { return count[b] - count[a] || (a < b ? -1 : a > b ? 1 : 0); });
+  }
+
   return {
+    parsePickup: parsePickup, composePickup: composePickup, pickupLocations: pickupLocations,
     addDaysYmd: addDaysYmd, planReschedule: planReschedule,
     ymd: ymd, parseYmd: parseYmd, addMonthsSafe: addMonthsSafe, startOfWeek: startOfWeek,
     parseRepeatRule: parseRepeatRule, nextDueDate: nextDueDate, applyRepeatEnd: applyRepeatEnd,

@@ -615,3 +615,97 @@ test('新增任務：分類預設「代辦清單」（選項裡有才帶）、�
     assert.deepEqual(await onChips(), ['工作']);
   });
 });
+
+test('購物任務的取貨地點：選「購物」才出現（預設的代辦清單自動拿掉）、地點從舊任務學來、只打品名存成「[取貨-地點]品名」、其他…可打新地點、不用取貨不加前綴、沒選地點不能存、編輯時拆回品名＋地點', { skip }, async () => {
+  await withApp({ demo: false }, async (a) => {
+    const { page, s } = a;
+    const be = s.backend;
+    assert.ok(be.call('add_option', { field: '任務分類', value: '代辦清單' }).ok);
+    assert.ok(be.call('add_option', { field: '任務分類', value: '購物' }).ok);
+    const mk = (n, cats) => be.call('create_task', { '任務名稱': n, '狀態': '待辦', '分類': cats }).data.id;
+    mk('[取貨-711]焙茶拿鐵', ['購物']); mk('[取貨-711]抹茶拿鐵', ['購物']); mk('[取貨-Home]衣服', ['購物']); mk('[取貨]沒寫地點的', ['購物']);
+    const catChip = (c) => page.locator(`.sheet .field:has(.lbl:text-is("分類")) .chip:text-is("${c}")`);
+    const onCats = () => page.locator('.sheet .field:has(.lbl:text-is("分類")) .chip.on').allInnerTexts();
+    const pf = () => page.locator('.sheet [data-testid=pickup-field]');
+    const nameInput = () => page.locator('.sheet .field:has-text("任務名稱") input').first();
+    const names = () => a.data().tasks.map((t) => t['任務名稱']);
+    const saved = async (n) => { await page.waitForSelector('.sheet', { state: 'detached' }); for (let i = 0; i < 40 && !names().includes(n); i++) await page.waitForTimeout(100); assert.ok(names().includes(n), n + ' / ' + names().join('|')); };
+    await a.login();
+    await a.go('tasks');
+    await page.waitForSelector('.task-row');
+    // 一般任務：沒有取貨地點那一排
+    await page.click('.fab'); await page.waitForSelector('.sheet');
+    assert.equal(await pf().isVisible(), false);
+    assert.deepEqual(await onCats(), ['代辦清單']);
+    // 點「購物」：代辦清單自動拿掉、出現取貨地點（照使用次數：711、Home，再來 其他…、不用取貨）
+    await catChip('購物').click();
+    assert.deepEqual(await onCats(), ['購物']);
+    assert.equal(await pf().isVisible(), true);
+    assert.deepEqual(await pf().locator('.chip').allInnerTexts(), ['711', 'Home', '其他…', '不用取貨']);
+    assert.equal(await pf().locator('.chip.on').count(), 0, '新增時不預選地點');
+    // 又把購物點掉：取貨地點收起來、預設的代辦清單放回來
+    await catChip('購物').click();
+    assert.equal(await pf().isVisible(), false);
+    assert.deepEqual(await onCats(), ['代辦清單']);
+    await catChip('購物').click();
+    // 沒選地點不能存
+    await nameInput().fill('螢幕支架');
+    await page.click('.sheet [data-testid=form-save]');
+    await page.waitForSelector('.sheet .notice.bad:has-text("請選取貨地點")');
+    // 選 711：提示會存成什麼，存檔後名稱自動組好
+    await pf().locator('.chip[data-loc="711"]').click();
+    assert.equal(await page.locator('[data-testid=pickup-hint]').innerText(), '名稱會存成：[取貨-711]螢幕支架');
+    await page.click('.sheet [data-testid=form-save]');
+    await saved('[取貨-711]螢幕支架');
+    let t = a.data().tasks.find((x) => x['任務名稱'] === '[取貨-711]螢幕支架');
+    assert.deepEqual(t['分類'], ['購物']); assert.equal(t['星標'], false, '不預設加星');
+    // 其他…：打新地點；沒打不能存；存過之後下次就在選項裡
+    await page.click('.fab'); await page.waitForSelector('.sheet');
+    await catChip('購物').click();
+    await nameInput().fill('行動電源');
+    await pf().locator('.chip[data-loc=other]').click();
+    await page.click('.sheet [data-testid=form-save]');
+    await page.waitForSelector('.sheet .notice.bad:has-text("請輸入新的取貨地點")');
+    await page.fill('[data-testid=pickup-other]', '蝦皮(巨蛋)');
+    assert.equal(await page.locator('[data-testid=pickup-hint]').innerText(), '名稱會存成：[取貨-蝦皮(巨蛋)]行動電源');
+    await page.click('.sheet [data-testid=form-save]');
+    await saved('[取貨-蝦皮(巨蛋)]行動電源');
+    await page.click('.fab'); await page.waitForSelector('.sheet');
+    await catChip('購物').click();
+    assert.deepEqual(await pf().locator('.chip').allInnerTexts(), ['711', 'Home', '蝦皮(巨蛋)', '其他…', '不用取貨']);
+    // 不用取貨：名稱照打的；自己打了完整前綴＋選地點也不會變兩層
+    await nameInput().fill('喉糖');
+    await pf().locator('.chip[data-loc=none]').click();
+    await page.click('.sheet [data-testid=form-save]');
+    await saved('喉糖');
+    await page.click('.fab'); await page.waitForSelector('.sheet');
+    await catChip('購物').click();
+    await nameInput().fill('[取貨-711]自己打前綴');
+    await pf().locator('.chip[data-loc=Home]').click();
+    await page.click('.sheet [data-testid=form-save]');
+    await saved('[取貨-Home]自己打前綴');
+    // 編輯取貨任務：名稱欄只有品名、地點已選；改地點後名稱跟著改，其他不變
+    await page.click('.task-row:has-text("[取貨-711]焙茶拿鐵") .item-main'); await page.waitForSelector('.sheet');
+    assert.equal(await nameInput().inputValue(), '焙茶拿鐵');
+    assert.equal(await pf().locator('.chip.on').innerText(), '711');
+    await pf().locator('.chip[data-loc=Home]').click();
+    await page.click('.sheet [data-testid=form-save]');
+    await saved('[取貨-Home]焙茶拿鐵');
+    assert.ok(!names().includes('[取貨-711]焙茶拿鐵'));
+    // 沒改任何東西直接存：名稱不變；沒寫地點的舊格式照原樣顯示（選到「不用取貨」）
+    await page.click('.task-row:has-text("[取貨-711]抹茶拿鐵") .item-main'); await page.waitForSelector('.sheet');
+    await page.click('.sheet [data-testid=form-save]');
+    await page.waitForSelector('.sheet', { state: 'detached' }); await page.waitForTimeout(500);
+    assert.ok(names().includes('[取貨-711]抹茶拿鐵'));
+    await page.click('.task-row:has-text("[取貨]沒寫地點的") .item-main'); await page.waitForSelector('.sheet');
+    assert.equal(await nameInput().inputValue(), '[取貨]沒寫地點的');
+    assert.equal(await pf().locator('.chip.on').innerText(), '不用取貨');
+    // 「喉糖」（購物、沒前綴）改成要取貨
+    await page.click('.sheet [aria-label="關閉"]'); await page.waitForSelector('.sheet', { state: 'detached' });
+    await page.click('.task-row:has-text("喉糖") .item-main'); await page.waitForSelector('.sheet');
+    assert.equal(await pf().locator('.chip.on').innerText(), '不用取貨');
+    await pf().locator('.chip[data-loc="711"]').click();
+    await page.click('.sheet [data-testid=form-save]');
+    await saved('[取貨-711]喉糖');
+  });
+});

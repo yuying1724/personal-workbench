@@ -116,3 +116,17 @@ test('一次改多筆到期日：同一天、整批順延（保持間隔、跨�
     .forEach(([m, o]) => assert.equal(L.planReschedule(tasks, m, o), null, m + JSON.stringify(o)));
   assert.equal(L.addDaysYmd('2028-02-28', 1), '2028-02-29');
 });
+
+test('取貨任務名稱：拆開／組合「[取貨-地點]品名」；沒寫地點或格式不對的不算；地點清單照使用次數排', () => {
+  const J = (x) => JSON.parse(JSON.stringify(x));
+  assert.deepEqual(J(L.parsePickup('[取貨-711]焙茶拿鐵')), { loc: '711', item: '焙茶拿鐵' });
+  assert.deepEqual(J(L.parsePickup('[取貨-蝦皮(巨蛋)]交換禮物-行動電源')), { loc: '蝦皮(巨蛋)', item: '交換禮物-行動電源' });
+  assert.deepEqual(J(L.parsePickup('[取貨-Home] 衣服(CACO) ')), { loc: 'Home', item: '衣服(CACO)' });
+  assert.deepEqual(J(L.parsePickup('[取貨-全家]')), { loc: '全家', item: '' });
+  ['[取貨]繼光香香雞兌換卷', '[取貨- ]x', '喉糖', '[Readmoo]折價券-8折(aniqz-49NA9)', '去[取貨-711]拿', '', null].forEach((n) => assert.equal(L.parsePickup(n), null, String(n)));
+  assert.equal(L.composePickup('711', '焙茶拿鐵'), '[取貨-711]焙茶拿鐵');
+  assert.equal(L.composePickup(' Home ', ' 衣服 '), '[取貨-Home]衣服');
+  const T = (n) => ({ '任務名稱': n });
+  assert.deepEqual(J(L.pickupLocations([T('[取貨-Home]a'), T('[取貨-711]b'), T('[取貨-711]c'), T('[取貨]d'), T('喉糖'), T('[取貨-蝦皮(巨蛋)]e'), T('[取貨-711]f'), T('[取貨-Home]g')])), ['711', 'Home', '蝦皮(巨蛋)']);
+  assert.deepEqual(J(L.pickupLocations([])), []);
+});

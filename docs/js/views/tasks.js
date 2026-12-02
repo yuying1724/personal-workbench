@@ -12,6 +12,7 @@ import {
 } from './common.js';
 
 const DEFAULT_TASK_CAT = '代辦清單'; // 新增任務時預設選起來的分類
+const SHOPPING_CAT = '購物';          // 選了這個分類，表單多一排「取貨地點」，名稱自動組成「[取貨-地點]品名」
 
 const GROUPS = [
   { key: 'overdue', label: '以前的' },
@@ -274,10 +275,48 @@ export function openTaskForm(id, defaults = {}) {
   const ref = {};
   const err = errorBanner();
 
-  const name = textField('任務名稱', t ? t['任務名稱'] : defaults['任務名稱'] || '');
+  // 取貨任務（名稱是「[取貨-地點]品名」）：名稱欄只放品名，地點在下面那排選
+  const pickup0 = WbLogic.parsePickup(t ? t['任務名稱'] : defaults['任務名稱'] || '');
+  const name = textField('任務名稱', pickup0 ? pickup0.item : (t ? t['任務名稱'] : defaults['任務名稱'] || ''));
   // 新增時預設分類「代辦清單」（選項裡有才帶；不要就點掉或改選別的）；呼叫端有指定就照它的
   const taskCats = d.options['任務分類'] || [];
-  const cats = multiChips('分類', taskCats, t ? t['分類'] : ('分類' in defaults ? defaults['分類'] : (taskCats.includes(DEFAULT_TASK_CAT) ? [DEFAULT_TASK_CAT] : [])));
+  const usesDefaultCat = !t && !('分類' in defaults) && taskCats.includes(DEFAULT_TASK_CAT);
+  let defaultCatTouched = false; // 使用者自己點過「代辦清單」就不再自動幫他加減
+  const cats = multiChips('分類', taskCats, t ? t['分類'] : ('分類' in defaults ? defaults['分類'] : (usesDefaultCat ? [DEFAULT_TASK_CAT] : [])), (now, clicked) => {
+    if (clicked === DEFAULT_TASK_CAT) defaultCatTouched = true;
+    if (usesDefaultCat && !defaultCatTouched && clicked === SHOPPING_CAT) {
+      // 選了「購物」→ 預設的「代辦清單」自動拿掉；又把「購物」點掉、而且沒選別的 → 放回預設
+      if (now.includes(SHOPPING_CAT)) cats.setValue(now.filter((c) => c !== DEFAULT_TASK_CAT));
+      else if (!now.length) cats.setValue([DEFAULT_TASK_CAT]);
+    }
+    syncPickup();
+  });
+
+  // ---- 取貨地點（分類有「購物」，或這筆本來就是取貨任務時才出現）----
+  // loc：null＝還沒選（新增時一定要選）、''＝不用取貨、其他＝地點；OTHER＝要自己打一個新地點
+  const OTHER = '\u0000other';
+  const knownLocs = WbLogic.pickupLocations(d.tasks);
+  let loc = pickup0 ? pickup0.loc : (t ? '' : null);
+  const otherInput = h('input', { type: 'text', maxlength: 20, placeholder: '新的取貨地點，例如：全家', 'aria-label': '新的取貨地點', 'data-testid': 'pickup-other', style: { display: 'none', marginTop: '8px' }, oninput: () => paintPickupHint() });
+  const pickupHint = h('div', { class: 'hint', 'data-testid': 'pickup-hint' });
+  const locChip = (value, label) => h('button', { type: 'button', class: 'chip', 'data-loc': value === OTHER ? 'other' : value === '' ? 'none' : value, onclick: () => { loc = value; paintPickup(); if (value === OTHER) otherInput.focus(); } }, label);
+  const locChips = knownLocs.map((l) => locChip(l, l)).concat([locChip(OTHER, '其他…'), locChip('', '不用取貨')]);
+  const pickupEl = h('div', { class: 'field', 'data-testid': 'pickup-field' }, h('span', { class: 'lbl' }, '取貨地點'), h('div', { class: 'chips' }, locChips), otherInput, pickupHint);
+  const pickedLoc = () => (loc === OTHER ? otherInput.value.trim() : loc);
+  const pickupShown = () => cats.value.includes(SHOPPING_CAT) || (!!pickup0 && loc !== '');
+  function paintPickupHint() {
+    const l = pickedLoc();
+    pickupHint.textContent = loc === null ? '選一個地點；單純要買的東西選「不用取貨」。上面的任務名稱只要打品名。'
+      : l ? '名稱會存成：' + WbLogic.composePickup(l, name.value.trim() || '品名') : (loc === OTHER ? '打上新的地點，下次就會出現在選項裡。' : '不加「取貨」前綴，名稱照上面打的存。');
+  }
+  function paintPickup() {
+    const sel = loc === OTHER ? 'other' : loc === '' ? 'none' : loc;
+    locChips.forEach((b) => b.classList.toggle('on', loc !== null && b.dataset.loc === sel));
+    otherInput.style.display = loc === OTHER ? '' : 'none';
+    paintPickupHint();
+  }
+  function syncPickup() { pickupEl.style.display = pickupShown() ? '' : 'none'; paintPickup(); }
+  name.input.addEventListener('input', paintPickupHint);
   const project = selectField('所屬專案', (d.projects || []).map((p) => [p['專案ID'], p['專案名稱'] || p['專案ID']]), t ? t['所屬專案'] : defaults['所屬專案'] || '', { emptyLabel: '（無）' });
   // 新增時預設今天（要沒有到期日就按「無日期」）；呼叫端有指定（包含指定成空的）就照它的
   const due = dateField('到期日', t ? t['到期日'] || '' : ('到期日' in defaults ? defaults['到期日'] || '' : todayStr(0)), { quick: [['今天', () => todayStr(0)], ['明天', () => todayStr(1)], ['3 天後', () => todayStr(3)], ['這週日', thisSundayStr], ['無日期', '']], emptyHint: '沒有到期日' });
@@ -327,18 +366,31 @@ export function openTaskForm(id, defaults = {}) {
   (t ? t['子任務'] : []).forEach((st) => addSubRow(st['內容'], st['完成']));
 
   const body = h('div', null, err.el,
-    name.el, cats.el, project.el,
+    name.el, cats.el, pickupEl, project.el,
     due.el,
     star.el,
     field('重複（完成時自動產生下一筆）', h('div', { class: 'stack-sm' }, freq, intervalRow, wd.el, lastDay.el, custom, endBox)),
     notes.el,
     field('子任務', h('div', null, subList, h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { const r = addSubRow('', false); r.querySelector('input[type=text]').focus(); } }, icon('plus'), '新增子任務'))));
   syncRepeat();
+  syncPickup();
 
   async function save(btn) {
     err.show('');
+    // 取貨任務：名稱＝「[取貨-地點]品名」（使用者自己在名稱打了完整前綴也不會變成兩層）
+    let finalName = name.value.trim();
+    if (pickupShown()) {
+      if (loc === null) { err.show('請選取貨地點；單純要買的東西選「不用取貨」', pickupEl); return; }
+      const l = pickedLoc();
+      if (loc === OTHER && !l) { err.show('請輸入新的取貨地點', otherInput); return; }
+      if (/[\[\]]/.test(l)) { err.show('取貨地點不能有 [ ] 這兩個符號', otherInput); return; }
+      const typed = WbLogic.parsePickup(finalName);
+      const item = typed ? typed.item : finalName;
+      if (l && !item) { err.show('請填任務名稱（要取的東西）', name.el); return; }
+      finalName = l ? WbLogic.composePickup(l, item) : item;
+    }
     const payload = {
-      '任務名稱': name.value.trim(),
+      '任務名稱': finalName,
       '優先順序': t ? t['優先順序'] || '' : '', // 表單沒有這兩欄，但要原封不動送回去，不然會被清空
       '狀態': t ? t['狀態'] || '' : '待辦',
       '到期日': due.value,

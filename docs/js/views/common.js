@@ -109,15 +109,20 @@ export function checkField(label, checked, onchange) {
 }
 
 /** 多選（分類、標籤）：用可以點的膠囊按鈕 */
-export function multiChips(label, options, selected) {
+/** 多選膠囊。onChange(目前選到的, 剛點的那個)：使用者點了才會叫；setValue 是程式改選取（不會叫 onChange） */
+export function multiChips(label, options, selected, onChange) {
   const set = new Set(selected || []);
   const all = [...(options || [])];
   (selected || []).forEach((v) => { if (!all.includes(v)) all.push(v); });
+  const btns = new Map();
+  const value = () => all.filter((v) => set.has(v));
   const wrap = h('div', { class: 'chips' }, all.length ? all.map((v) => {
-    const b = h('button', { type: 'button', class: 'chip' + (set.has(v) ? ' on' : ''), onclick: () => { if (set.has(v)) set.delete(v); else set.add(v); b.classList.toggle('on', set.has(v)); } }, v);
+    const b = h('button', { type: 'button', class: 'chip' + (set.has(v) ? ' on' : ''), onclick: () => { if (set.has(v)) set.delete(v); else set.add(v); b.classList.toggle('on', set.has(v)); if (onChange) onChange(value(), v); } }, v);
+    btns.set(v, b);
     return b;
   }) : h('span', { class: 'muted small' }, '還沒有選項，可到「分類管理」新增'));
-  return { el: field(label, wrap), get value() { return all.filter((v) => set.has(v)); } };
+  return { el: field(label, wrap), get value() { return value(); },
+    setValue(list) { set.clear(); (list || []).forEach((v) => { if (all.includes(v)) set.add(v); }); btns.forEach((b, v) => b.classList.toggle('on', set.has(v))); } };
 }
 
 /** 單選膠囊（例如打卡方式、時段） */
