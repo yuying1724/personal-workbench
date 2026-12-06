@@ -136,6 +136,7 @@ test('習慣打卡、日記撰寫（心情＋發現清單）、分類管理新�
     assert.equal(today['感恩'], '測試順利');
     assert.equal(today['發現清單'][0]['內容'], 'Podcast 一集');
 
+    await page.waitForTimeout(300); // 視窗關閉時會 history.back()，等它做完再換頁（不然會被拉回日記頁）
     await a.go('admin');
     const card = page.locator('.option-card:has(h3:text-is("任務分類"))');
     await card.locator('input').fill('家庭');
@@ -721,7 +722,7 @@ test('想看清單：新增（只有名稱必填、集數想記才記）、依�
       await page.waitForSelector('.sheet');
       await page.fill('.sheet .field:has-text("名稱") input', name);
       if (o.type) await page.selectOption('.sheet .field:has-text("類型") select', o.type);
-      if (o.platform) await page.selectOption('.sheet .field:has-text("在哪裡看") select', o.platform);
+      for (const pf of o.platform || []) await page.click(`.sheet .field:has-text("在哪裡看") .chip:text-is("${pf}")`);
       if (o.status) await page.click(`.sheet .field:has-text("狀態") .seg button:has-text("${o.status}")`);
       if (o.pri) await page.click(`.sheet .field:has-text("優先順序") .seg button:text-is("${o.pri}")`);
       if (o.ep !== undefined) await page.fill('.sheet .field:has-text("看到第幾集") input', String(o.ep));
@@ -764,7 +765,15 @@ test('想看清單：新增（只有名稱必填、集數想記才記）、依�
     await add('奧本海默', { type: '電影', pri: '低' });
     await add('葬送的芙莉蓮', { type: '動畫', pri: '高', link: 'https://example.com/frieren' });
     await add('沙丘', { type: '電影' });
-    await add('怪奇物語', { type: '影集', pri: '中', platform: 'Netflix' });
+    await add('怪奇物語', { type: '影集', pri: '中', platform: ['Netflix', 'Disney+'] }); // 平台可以複選
+    assert.deepEqual([...item('怪奇物語')['平台']], ['Netflix', 'Disney+']);
+    assert.match(await row('怪奇物語').locator('.s').first().innerText(), /影集 · Netflix、Disney\+/);
+    // 平台篩選：只要其中一個平台符合就列出來
+    await page.selectOption('.toolbar .filters select', 'Disney+');
+    await page.waitForFunction(() => /共 1 \/ 5/.test(document.querySelector('.count').textContent));
+    assert.deepEqual(await page.locator('.watch-row .t').allInnerTexts(), ['怪奇物語']);
+    await page.selectOption('.toolbar .filters select', '');
+    await page.waitForFunction(() => /共 5 \/ 5/.test(document.querySelector('.count').textContent));
     // 想看：高 → 中 → 低 → 沒設定
     assert.deepEqual(await page.locator('[data-group="想看"] .watch-row .t').allInnerTexts(), ['葬送的芙莉蓮', '怪奇物語', '奧本海默', '沙丘']);
     assert.equal(await row('葬送的芙莉蓮').locator('[data-testid=watch-open]').getAttribute('href'), 'https://example.com/frieren');
@@ -841,7 +850,16 @@ test('想看清單：新增（只有名稱必填、集數想記才記）、依�
     await row('怪奇物語').locator('.watch-main').click();
     await page.waitForSelector('.sheet');
     assert.equal(await page.inputValue('.sheet .field:has-text("名稱") input'), '怪奇物語');
-    assert.equal(await page.inputValue('.sheet .field:has-text("在哪裡看") select'), 'Netflix');
+    assert.deepEqual(await page.locator('.sheet .field:has-text("在哪裡看") .chip.on').allInnerTexts(), ['Netflix', 'Disney+']);
+    // 點掉一個、多選一個再存：存成新的組合
+    await page.click('.sheet .field:has-text("在哪裡看") .chip:text-is("Netflix")');
+    await page.click('.sheet .field:has-text("在哪裡看") .chip:text-is("YouTube")');
+    await page.click('.sheet [data-testid=form-save]');
+    await page.waitForSelector('.sheet', { state: 'detached' });
+    await until(() => item('怪奇物語')['平台'].join('|') === 'Disney+|YouTube');
+    await page.waitForTimeout(300);
+    await row('怪奇物語').locator('.watch-main').click();
+    await page.waitForSelector('.sheet');
     await page.click('.sheet button[aria-label="刪除"]');
     await page.click('.sheet button:has-text("刪除") >> nth=-1');
     await until(() => !item('怪奇物語'));
@@ -859,5 +877,66 @@ test('想看清單：新增（只有名稱必填、集數想記才記）、依�
     await a.go('admin');
     await page.waitForSelector('.option-card:has-text("片單類型")');
     await page.waitForSelector('.option-card:has-text("片單平台")');
+  });
+});
+
+test('想看清單的第幾季：想記才記、列表顯示「第 N 季」；看完這一季的最後一集可以直接「繼續看下一季」（季數＋1、集數歸零）；沒記季數的不會出現', { skip }, async () => {
+  await withApp({ demo: false }, async (a) => {
+    const { page } = a;
+    const until = async (fn, msg) => { for (let i = 0; i < 60; i++) { if (fn()) return; await page.waitForTimeout(100); } assert.fail(msg || '等不到後端資料更新'); };
+    const item = (name) => a.data().watchlist.find((w) => w['名稱'] === name);
+    const row = (name) => page.locator(`.watch-row:has-text("${name}")`);
+    a.data(); // 先載入一次，讓後端把「想看清單」分頁建好
+    a.s.backend.call('create_watch', { '名稱': '怪奇物語', '類型': '影集', '狀態': '在看', '第幾季': 2, '看到第幾集': 8, '總集數': 9, '平台': ['Netflix'] });
+    a.s.backend.call('create_watch', { '名稱': '沙丘', '類型': '電影', '狀態': '在看' });
+    await a.login();
+    await a.go('watch');
+    await page.waitForSelector('.watch-row');
+    assert.match(await row('怪奇物語').locator('.s').first().innerText(), /影集 · 第 2 季 · Netflix/);
+    assert.doesNotMatch(await row('沙丘').innerText(), /季/);
+
+    // 這一季最後一集 → 評分視窗上面多一排「繼續看第 3 季」
+    await row('怪奇物語').locator('[data-testid=watch-plus]').click();
+    await page.waitForSelector('[data-testid=finish-sheet]');
+    assert.match(await page.locator('.next-season').innerText(), /第 2 季看完/);
+    await page.click('[data-testid=finish-next-season]');
+    await page.waitForSelector('.sheet', { state: 'detached' });
+    await until(() => item('怪奇物語')['第幾季'] === 3 && item('怪奇物語')['看到第幾集'] === 0);
+    assert.deepEqual([item('怪奇物語')['狀態'], item('怪奇物語')['總集數'], item('怪奇物語')['評分']], ['在看', '', '']);
+    assert.match(await row('怪奇物語').locator('.s').first().innerText(), /第 3 季/);
+    assert.match(await row('怪奇物語').innerText(), /看到第 0 集/);
+    assert.equal(await row('怪奇物語').locator('.progress').count(), 0, '下一季的總集數還不知道，不顯示進度條');
+    assert.equal(await row('怪奇物語').locator('[data-testid=watch-plus]').count(), 1);
+    await page.waitForTimeout(300);
+
+    // 表單：第幾季在類型旁邊（想看的也能填）；改成別季、清空
+    await row('怪奇物語').locator('.watch-main').click();
+    await page.waitForSelector('.sheet');
+    const seasonInput = page.locator('.sheet .field:has-text("第幾季") input');
+    assert.equal(await seasonInput.inputValue(), '3');
+    await seasonInput.fill('1.5');
+    await page.click('.sheet [data-testid=form-save]');
+    await page.waitForSelector('.sheet .notice.bad:has-text("第幾季")');
+    await seasonInput.fill('');
+    await page.click('.sheet [data-testid=form-save]');
+    await page.waitForSelector('.sheet', { state: 'detached' });
+    await until(() => item('怪奇物語')['第幾季'] === '');
+    assert.doesNotMatch(await row('怪奇物語').locator('.s').first().innerText(), /季/);
+    await page.waitForTimeout(300);
+    await page.click('.fab');
+    await page.waitForSelector('.sheet');
+    await page.fill('.sheet .field:has-text("名稱") input', '魷魚遊戲');
+    assert.equal(await page.locator('.sheet .field:has-text("第幾季")').isVisible(), true, '狀態是想看也能填第幾季');
+    assert.equal(await page.locator('.sheet .field:has-text("看到第幾集")').isVisible(), false);
+    await page.fill('.sheet .field:has-text("第幾季") input', '2');
+    await page.click('.sheet [data-testid=form-save]');
+    await page.waitForSelector('.sheet', { state: 'detached' });
+    await until(() => item('魷魚遊戲') && item('魷魚遊戲')['第幾季'] === 2);
+    assert.match(await row('魷魚遊戲').locator('.s').first().innerText(), /第 2 季/);
+
+    // 沒記季數的：看完視窗沒有「下一季」
+    await row('沙丘').locator('[data-testid=watch-done]').click();
+    await page.waitForSelector('[data-testid=finish-sheet]');
+    assert.equal(await page.locator('[data-testid=finish-next-season]').count(), 0);
   });
 });

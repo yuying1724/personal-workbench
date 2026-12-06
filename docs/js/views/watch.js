@@ -4,11 +4,12 @@ import { state } from '../store.js';
 import { write, saveRow, deleteRow, systemName } from '../data.js';
 import { openSheet, confirmDialog, toast } from '../ui.js';
 import { safeUrl } from '../util.js';
-import { pageHead, stats, empty, viewState, searchBox, filterSelect, textField, selectField, segField, field, formFooter, errorBanner, progress, badge } from './common.js';
+import { pageHead, stats, empty, viewState, searchBox, filterSelect, textField, selectField, multiChips, segField, field, formFooter, errorBanner, progress, badge } from './common.js';
 
 /**
  * 想看清單（電影／影集／動畫…）：想看 → 在看 → 看完。
  *  - 集數想記才記：有填「看到第幾集」的才會出現「+1 集」；沒填的只切換狀態
+ *  - 有分季的可以填「第幾季」（也是想記才記）；集數與總集數指的是這一季，看完這一季可以直接「繼續看下一季」
  *  - 看完時順手評分，接著列出優先順序最高的幾部讓你挑下一部；「幫我挑一部」在目前的篩選條件下隨機抽
  *  - 不做推播提醒（休閒清單不催）
  */
@@ -26,7 +27,14 @@ const priRank = (w) => (w['優先順序'] in PRI_RANK ? PRI_RANK[w['優先順序
 function byPriority(a, b) { return priRank(a) - priRank(b) || String(a['片單ID']).localeCompare(String(b['片單ID'])); }
 const hasEp = (w) => w['看到第幾集'] !== '' && w['看到第幾集'] !== null && w['看到第幾集'] !== undefined;
 const hasTotal = (w) => Number(w['總集數']) > 0;
+const hasSeason = (w) => Number(w['第幾季']) > 0;
 const pending = (w) => String(w['片單ID']).startsWith('tmp-');
+/** 平台可以複選：後端給陣列；萬一拿到的是字串（舊資料／舊版後端）就用「、」拆開 */
+export function platformsOf(w) {
+  const v = w ? w['平台'] : null;
+  const list = Array.isArray(v) ? v : (v ? String(v).split('、') : []);
+  return list.map((x) => String(x).trim()).filter(Boolean);
+}
 
 export function watchStats(list) {
   const by = { '想看': 0, '在看': 0, '看完': 0, '不看了': 0 };
@@ -70,7 +78,7 @@ function starsInput(value, testid) {
 }
 
 function metaLine(w) {
-  const parts = [w['類型'], w['平台']].filter(Boolean);
+  const parts = [w['類型'], hasSeason(w) ? `第 ${w['第幾季']} 季` : '', platformsOf(w).join('、')].filter(Boolean);
   const out = [];
   parts.forEach((p, i) => { if (i) out.push(' · '); out.push(p); });
   if (w['優先順序']) { if (out.length) out.push(' · '); out.push(badge('優先 ' + w['優先順序'], w['優先順序'] === '高' ? 'warn' : 'mute')); }
@@ -116,7 +124,7 @@ function filtered(list, f) {
   return list.filter((w) => {
     if (q && !((w['名稱'] || '') + ' ' + (w['備註'] || '')).toLowerCase().includes(q)) return false;
     if (f.type && w['類型'] !== f.type) return false;
-    if (f.platform && w['平台'] !== f.platform) return false;
+    if (f.platform && !platformsOf(w).includes(f.platform)) return false;
     return true;
   });
 }
@@ -128,7 +136,7 @@ export function renderWatch(root) {
   const f = vs.v;
   const s = d.watchStats || watchStats(list);
   const types = [...new Set((d.options['片單類型'] || []).concat(list.map((w) => w['類型']).filter(Boolean)))];
-  const platforms = [...new Set((d.options['片單平台'] || []).concat(list.map((w) => w['平台']).filter(Boolean)))];
+  const platforms = [...new Set((d.options['片單平台'] || []).concat(list.flatMap(platformsOf)))];
   if (f.type && !types.includes(f.type)) f.type = '';
   const rows = filtered(list, f);
   const groups = { '在看': [], '想看': [], '看完': [], '不看了': [] };
@@ -172,7 +180,18 @@ export function openFinish(w, headline) {
     sheet.close();
     if (hasNext) setTimeout(() => openNext(w), 250);
   };
+  // 有記第幾季、正在看的：可能只是這一季看完 → 給一顆「繼續看下一季」（季數＋1；有在記集數的歸零；總集數清掉，下一季不一定一樣）
+  const nextSeason = hasSeason(w) && w['狀態'] === '在看' ? Number(w['第幾季']) + 1 : 0;
+  const goNext = () => {
+    const patch = { '第幾季': nextSeason };
+    if (hasEp(w)) patch['看到第幾集'] = 0;
+    if (hasTotal(w)) patch['總集數'] = '';
+    patchWatch(w, patch, `接著看第 ${nextSeason} 季`);
+    sheet.close();
+  };
   const sheet = openSheet({ title: headline || '看完了！', body: h('div', { 'data-testid': 'finish-sheet' },
+    nextSeason ? h('div', { class: 'next-season' }, h('span', { class: 'muted small grow' }, `只是第 ${w['第幾季']} 季看完，還有下一季？`),
+      h('button', { class: 'btn btn-sm', type: 'button', 'data-testid': 'finish-next-season', onclick: goNext }, `繼續看第 ${nextSeason} 季`)) : null,
     h('p', { class: 'muted', style: { marginTop: 0 } }, `「${w['名稱']}」給幾顆星？`),
     stars.el, h('div', { style: { marginTop: '12px' } }, review.el)),
   footer: [h('button', { class: 'btn', type: 'button', 'data-testid': 'finish-skip', onclick: () => done(false) }, '不評分'),
@@ -222,8 +241,9 @@ export function openWatchForm(id, defaults = {}) {
   const err = errorBanner();
   const name = textField('名稱', w ? w['名稱'] : defaults['名稱'] || '');
   const type = selectField('類型', d.options['片單類型'] || [], w ? w['類型'] : defaults['類型'] || '');
-  const platform = selectField('在哪裡看', d.options['片單平台'] || [], w ? w['平台'] : '');
+  const platform = multiChips('在哪裡看（可複選）', d.options['片單平台'] || [], platformsOf(w));
   const pri = segField('優先順序', [['', '不設定'], ['高', '高'], ['中', '中'], ['低', '低']], w ? w['優先順序'] || '' : '');
+  const season = textField('第幾季', w && hasSeason(w) ? w['第幾季'] : '', { type: 'number', min: 1, inputmode: 'numeric', placeholder: '不分季就空著' });
   const ep = textField('看到第幾集', w && hasEp(w) ? w['看到第幾集'] : '', { type: 'number', min: 0, inputmode: 'numeric', placeholder: '不記也可以' });
   const total = textField('總集數', w && hasTotal(w) ? w['總集數'] : '', { type: 'number', min: 0, inputmode: 'numeric', placeholder: '不知道可以空著' });
   const stars = starsInput(w ? w['評分'] : 0, 'form-stars');
@@ -238,12 +258,12 @@ export function openWatchForm(id, defaults = {}) {
   const linkField = field('連結', h('div', { class: 'input-btn' }, link.input, openBtn));
   const notes = textField('備註', w ? w['備註'] : '', { multiline: true, rows: 2, placeholder: '誰推薦的、想看的原因…' });
   const epRow = h('div', null, h('div', { class: 'grid-2' }, ep.el, total.el),
-    h('p', { class: 'muted small', style: { margin: '-6px 0 12px' } }, '集數想記才填；有填「看到第幾集」，清單上才會出現「+1 集」。一季建議記成一筆。'));
+    h('p', { class: 'muted small', style: { margin: '-6px 0 12px' } }, '集數想記才填；有填「看到第幾集」，清單上才會出現「+1 集」。有分季的，集數和總集數填這一季的。'));
   function syncStatus() {
     doneBox.style.display = status.value === '看完' ? '' : 'none';
     epRow.style.display = status.value === '想看' ? 'none' : '';
   }
-  const body = h('div', null, err.el, name.el, h('div', { class: 'grid-2' }, type.el, platform.el), status.el, pri.el, epRow, doneBox, linkField, notes.el);
+  const body = h('div', null, err.el, name.el, h('div', { class: 'grid-2' }, type.el, season.el), platform.el, status.el, pri.el, epRow, doneBox, linkField, notes.el);
   syncStatus();
 
   async function save() {
@@ -255,11 +275,12 @@ export function openWatchForm(id, defaults = {}) {
       if (isNaN(n) || n < 0 || Math.floor(n) !== n) { err.show(label + '請填 0 以上的整數', f.el); throw new Error('invalid'); }
       return n;
     };
-    let epV, totalV;
-    try { epV = num(ep, '看到第幾集'); totalV = num(total, '總集數'); } catch (e) { return; }
+    let epV, totalV, seasonV;
+    try { seasonV = num(season, '第幾季'); epV = num(ep, '看到第幾集'); totalV = num(total, '總集數'); } catch (e) { return; }
+    if (seasonV === 0) seasonV = '';
     const payload = {
       '名稱': name.value.trim(), '類型': type.value, '狀態': status.value, '優先順序': pri.value, '平台': platform.value,
-      '看到第幾集': epV, '總集數': totalV,
+      '第幾季': seasonV, '看到第幾集': epV, '總集數': totalV,
       '評分': status.value === '看完' ? stars.value || '' : (w ? w['評分'] : ''), '心得': status.value === '看完' ? review.value.trim() : (w ? w['心得'] || '' : ''),
       '連結': link.value.trim(), '備註': notes.value.trim(),
     };

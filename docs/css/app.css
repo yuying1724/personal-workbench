@@ -250,6 +250,8 @@ svg.i.star-off { color: color-mix(in srgb, var(--sub) 45%, transparent); }
 .pick-box { text-align: center; padding: 14px 4px 6px; }
 .pick-name { font-size: 22px; font-weight: 700; line-height: 1.35; margin-bottom: 6px; overflow-wrap: anywhere; }
 .next-item { border-radius: 10px; }
+.next-season { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 14px; border-radius: 12px; background: var(--accent-soft); }
+.next-season .btn { flex: none; }
 .input-btn { display: flex; gap: 8px; align-items: stretch; }
 .input-btn input { flex: 1; min-width: 0; }
 .input-btn .btn { flex: none; text-decoration: none; }
