@@ -740,12 +740,13 @@ test('想看清單：新增（只有名稱必填、集數想記才記）、依�
     await page.waitForSelector('.empty:has-text("還沒有東西")');
     assert.equal(await page.locator('[data-testid=watch-pick]').count(), 0, '清單是空的時候不顯示「幫我挑一部」');
 
-    // 名稱必填；狀態是「想看」時不顯示集數欄位，切到「在看」才出現
+    // 名稱必填；狀態是「想看」時只有總集數，「看到第幾集」切到「在看」才出現
     await page.click('.fab');
     await page.waitForSelector('.sheet');
     await page.click('.sheet [data-testid=form-save]');
     await page.waitForSelector('.sheet .notice.bad:has-text("請填名稱")');
     assert.equal(await page.locator('.sheet .field:has-text("看到第幾集")').isVisible(), false);
+    assert.equal(await page.locator('.sheet .field:has-text("總集數")').isVisible(), true, '還沒開始看也能先填總集數');
     await page.click('.sheet .field:has-text("狀態") .seg button:has-text("在看")');
     assert.equal(await page.locator('.sheet .field:has-text("看到第幾集")').isVisible(), true);
     assert.equal(await page.locator('.sheet .field:has-text("評分")').isVisible(), false);
@@ -763,7 +764,10 @@ test('想看清單：新增（只有名稱必填、集數想記才記）、依�
     assert.equal(item('黑暗榮耀')['狀態'], '在看');
 
     await add('奧本海默', { type: '電影', pri: '低' });
-    await add('葬送的芙莉蓮', { type: '動畫', pri: '高', link: 'https://example.com/frieren' });
+    await add('葬送的芙莉蓮', { type: '動畫', pri: '高', link: 'https://example.com/frieren', total: 28 }); // 想看的也能先記總集數
+    assert.equal(item('葬送的芙莉蓮')['總集數'], 28);
+    assert.equal(item('葬送的芙莉蓮')['看到第幾集'], '');
+    assert.match(await row('葬送的芙莉蓮').locator('.s').first().innerText(), /動畫 · 共 28 集/);
     await add('沙丘', { type: '電影' });
     await add('怪奇物語', { type: '影集', pri: '中', platform: ['Netflix', 'Disney+'] }); // 平台可以複選
     assert.deepEqual([...item('怪奇物語')['平台']], ['Netflix', 'Disney+']);

@@ -78,7 +78,9 @@ function starsInput(value, testid) {
 }
 
 function metaLine(w) {
-  const parts = [w['類型'], hasSeason(w) ? `第 ${w['第幾季']} 季` : '', platformsOf(w).join('、')].filter(Boolean);
+  // 總集數：正在看而且有記集數的已經畫成進度條（5 / 12），其他情況（想看、看完、沒記集數）寫成「共 12 集」
+  const showTotal = hasTotal(w) && !(w['狀態'] === '在看' && hasEp(w));
+  const parts = [w['類型'], hasSeason(w) ? `第 ${w['第幾季']} 季` : '', showTotal ? `共 ${w['總集數']} 集` : '', platformsOf(w).join('、')].filter(Boolean);
   const out = [];
   parts.forEach((p, i) => { if (i) out.push(' · '); out.push(p); });
   if (w['優先順序']) { if (out.length) out.push(' · '); out.push(badge('優先 ' + w['優先順序'], w['優先順序'] === '高' ? 'warn' : 'mute')); }
@@ -257,11 +259,15 @@ export function openWatchForm(id, defaults = {}) {
   syncOpen();
   const linkField = field('連結', h('div', { class: 'input-btn' }, link.input, openBtn));
   const notes = textField('備註', w ? w['備註'] : '', { multiline: true, rows: 2, placeholder: '誰推薦的、想看的原因…' });
-  const epRow = h('div', null, h('div', { class: 'grid-2' }, ep.el, total.el),
-    h('p', { class: 'muted small', style: { margin: '-6px 0 12px' } }, '集數想記才填；有填「看到第幾集」，清單上才會出現「+1 集」。有分季的，集數和總集數填這一季的。'));
+  // 總集數隨時都能填（還沒開始看也可以先記，挑片時看得到有幾集）；「看到第幾集」開始看之後才出現
+  const epHint = h('p', { class: 'muted small', style: { margin: '-6px 0 12px' } });
+  const epRow = h('div', null, h('div', { class: 'grid-2' }, ep.el, total.el), epHint);
   function syncStatus() {
+    const want = status.value === '想看';
     doneBox.style.display = status.value === '看完' ? '' : 'none';
-    epRow.style.display = status.value === '想看' ? 'none' : '';
+    ep.el.style.display = want && String(ep.value).trim() === '' ? 'none' : ''; // 之前記過集數、又改回想看的，欄位留著看得到
+    epHint.textContent = want ? '總集數想記才填。開始看之後可以記「看到第幾集」。有分季的，填這一季的集數。'
+      : '集數想記才填；有填「看到第幾集」，清單上才會出現「+1 集」。有分季的，集數和總集數填這一季的。';
   }
   const body = h('div', null, err.el, name.el, h('div', { class: 'grid-2' }, type.el, season.el), platform.el, status.el, pri.el, epRow, doneBox, linkField, notes.el);
   syncStatus();
