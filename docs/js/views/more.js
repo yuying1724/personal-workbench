@@ -7,7 +7,7 @@ import { pageHead } from './common.js';
 export function renderMore(root) {
   const item = (t) => h('li', null, h('a', { class: 'item', href: '#/' + t.id },
     h('div', { class: 'ico' }, icon(t.icon)), h('div', { class: 'grow t' }, tabLabel(t)), h('span', { class: 'muted' }, icon('chevronRight'))));
-  const modules = TABS.filter((t) => !t.mobile && !t.mobileOnly && !t.group && t.id !== 'settings');
+  const modules = TABS.filter((t) => !t.mobile && !t.mobileOnly && !t.group && t.id !== 'settings').sort((a, b) => (a.moreLast ? 1 : 0) - (b.moreLast ? 1 : 0));
   const admin = TABS.filter((t) => t.group);
   mount(root,
     pageHead('更多'),
