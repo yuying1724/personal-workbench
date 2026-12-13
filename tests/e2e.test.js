@@ -944,3 +944,44 @@ test('想看清單的第幾季：想記才記、列表顯示「第 N 季」；�
     assert.equal(await page.locator('[data-testid=finish-next-season]').count(), 0);
   });
 });
+
+test('任務寫進 Google 日曆：表單勾選才寫、沒到期日會提示、清單顯示日曆圖示、取消勾選就移除行程', { skip }, async () => {
+  await withApp({ demo: false }, async (a) => {
+    const { page, s } = a;
+    const cal = s.backend.state.calendar;
+    await a.login();
+    await a.go('tasks');
+    await page.click('.fab'); await page.waitForSelector('.sheet');
+    await page.fill('.sheet .field:has-text("任務名稱") input', '繳牌照稅');
+    assert.equal(await page.isChecked('.sheet [data-testid=task-calendar]'), false, '預設不勾');
+    await page.check('.sheet [data-testid=task-calendar]');
+    assert.match(await page.locator('.sheet [data-testid=cal-hint]').innerText(), /全天行程/);
+    await page.click('.sheet .chip:text-is("無日期")');
+    assert.match(await page.locator('.sheet [data-testid=cal-hint]').innerText(), /要有到期日/);
+    await page.click('.sheet .chip:text-is("明天")');
+    await page.click('.sheet [data-testid=form-save]');
+    await page.waitForSelector('.sheet', { state: 'detached' });
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid=task-cal-icon]').length === 1);
+    await page.waitForTimeout(600);
+    const t = a.data().tasks.find((x) => x['任務名稱'] === '繳牌照稅');
+    assert.equal(t['寫進日曆'], true);
+    assert.equal(cal.live().length, 1);
+    assert.equal(cal.live()[0].date, t['到期日']);
+    // 沒勾的任務不會進日曆
+    await page.click('.fab'); await page.waitForSelector('.sheet');
+    await page.fill('.sheet .field:has-text("任務名稱") input', '不用進日曆');
+    await page.click('.sheet [data-testid=form-save]');
+    await page.waitForSelector('.sheet', { state: 'detached' });
+    await page.waitForTimeout(600);
+    assert.equal(cal.live().length, 1);
+    // 編輯：取消勾選就移除行程
+    await page.click(`.task-row[data-id="${t['任務ID']}"] .item-main`); await page.waitForSelector('.sheet');
+    assert.equal(await page.isChecked('.sheet [data-testid=task-calendar]'), true);
+    await page.uncheck('.sheet [data-testid=task-calendar]');
+    await page.click('.sheet [data-testid=form-save]');
+    await page.waitForSelector('.sheet', { state: 'detached' });
+    await page.waitForTimeout(600);
+    assert.equal(cal.live().length, 0);
+    assert.equal(await page.locator('[data-testid=task-cal-icon]').count(), 0);
+  });
+});

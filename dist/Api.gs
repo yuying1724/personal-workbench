@@ -223,7 +223,7 @@ var WbLogic = (function () {
  * 除了 ping / login，其他操作都要有效的工作階段碼（裝置授權碼＋PIN 登入後取得）。
  * 各模組的讀寫邏輯沿用 server/legacy.js（原本 Api.gs 的函式），這裡只負責驗證與分派。
  */
-var WB_VERSION = '2.11.1';
+var WB_VERSION = '2.12.0';
 var WbClock = { now: function () { return Date.now(); } };
 
 function WbFail(code, message, extra) {
@@ -1530,6 +1530,7 @@ function getTaskStats_() {
 function createTask_(p) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName("任務");
+  wbEnsureTaskCalCols_(sheet);
   var id = nextId_(sheet, "T");
   var now = new Date();
   sheet.appendRow(wbSafeRow_([
@@ -1543,11 +1544,15 @@ function createTask_(p) {
     wbText_(p["備註"]),
     now,                   // I 建立時間
     now,                   // J 更新時間
-    p["所屬專案"] || ""     // K 所屬專案（存專案ID，可留空）
+    p["所屬專案"] || "",    // K 所屬專案（存專案ID，可留空）
+    p["寫進日曆"] === true, // L 寫進日曆（使用者自己勾的任務才同步到 Google 日曆）
+    ""                      // M 日曆事件ID（同步後由後端填）
   ]));
   appendJunctionRows_(ss.getSheetByName("任務分類對照"), id, p["分類"]);
   appendSubtaskRows_(ss.getSheetByName("子任務"), id, p["子任務"]);
-  return { success: true, id: id };
+  var res = { success: true, id: id };
+  if (p["寫進日曆"] === true) wbSyncTaskCalendarInto_(res, sheet, id);
+  return res;
 }
 
 function updateTask_(p) {
@@ -1555,10 +1560,11 @@ function updateTask_(p) {
   var sheet = ss.getSheetByName("任務");
   var id = p["任務ID"];
   if (!id) throw new Error("缺少任務ID");
+  wbEnsureTaskCalCols_(sheet);
   var row = findRowByIdText_(sheet, id);
   if (row === -1) throw new Error("找不到任務：" + id);
 
-  var existing = sheet.getRange(row, 1, 1, 11).getValues()[0]; // A-K
+  var existing = sheet.getRange(row, 1, 1, 13).getValues()[0]; // A-M
   var previousStatus = existing[3]; // D欄：狀態（修改前的值）
   var createdAt = existing[8]; // I欄：建立時間，保留原值（之前這裡曾被誤寫成 now，已修正）
   var newStatus = p["狀態"] || "";
@@ -1576,6 +1582,12 @@ function updateTask_(p) {
     now,                  // J 更新時間：這次才是真的更新時間
     p["所屬專案"] || ""     // K 所屬專案
   ])]);
+  // L 寫進日曆：只有前端有送這個欄位才改（舊版前端或其他呼叫端沒帶就保留原值，不會被清掉）
+  var calOn = existing[11] === true;
+  if (Object.prototype.hasOwnProperty.call(p, "寫進日曆")) {
+    calOn = p["寫進日曆"] === true;
+    sheet.getRange(row, 12).setValue(calOn);
+  }
   replaceJunctionRows_(ss.getSheetByName("任務分類對照"), id, p["分類"]);
   replaceSubtaskRows_(ss.getSheetByName("子任務"), id, p["子任務"]);
 
@@ -1584,10 +1596,12 @@ function updateTask_(p) {
   // 如果重複規則有設定截止條件（到某個日期為止／只重複 N 次），到了就不再產生下一筆。
   var nextTaskCreated = false;
   if (newStatus === "已完成" && previousStatus !== "已完成" && p["重複規則"]) {
-    nextTaskCreated = createNextOccurrence_(p, p["重複規則"], p["到期日"]);
+    nextTaskCreated = createNextOccurrence_(Object.assign({}, p, { "寫進日曆": calOn }), p["重複規則"], p["到期日"]);
   }
 
-  return { success: true, id: id, nextTaskCreated: nextTaskCreated };
+  var res = { success: true, id: id, nextTaskCreated: nextTaskCreated };
+  wbSyncTaskCalendarInto_(res, sheet, id);
+  return res;
 }
 
 // 產生「這個重複任務的下一輪」：算出下一個到期日、確認還沒到截止條件（到某個
@@ -1623,7 +1637,8 @@ function createNextOccurrence_(base, repeatRuleRaw, dueDate) {
     "備註": base["備註"] || "",
     "分類": base["分類"] || [],
     "所屬專案": base["所屬專案"] || "",
-    "子任務": nextSubtasks
+    "子任務": nextSubtasks,
+    "寫進日曆": base["寫進日曆"] === true // 這一輪有寫進日曆，下一輪也照樣寫進去
   });
   return true;
 }
@@ -1637,10 +1652,11 @@ function skipTask_(p) {
   if (!id) throw new Error("缺少任務ID");
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName("任務");
+  wbEnsureTaskCalCols_(sheet);
   var row = findRowByIdText_(sheet, id);
   if (row === -1) throw new Error("找不到任務：" + id);
 
-  var existing = sheet.getRange(row, 1, 1, 11).getValues()[0]; // A~K
+  var existing = sheet.getRange(row, 1, 1, 13).getValues()[0]; // A~M
   var repeatRuleRaw = existing[6]; // G欄：重複規則
   var dueDate = normalizeDate_(existing[4]); // E欄：到期日
   if (!parseRepeatRule_(repeatRuleRaw)) {
@@ -1656,12 +1672,15 @@ function skipTask_(p) {
     "備註": existing[7],
     "分類": catMap[id] || [],
     "所屬專案": existing[10],
-    "子任務": subMap[id] || []
+    "子任務": subMap[id] || [],
+    "寫進日曆": existing[11] === true
   }, repeatRuleRaw, dueDate);
 
   sheet.getRange(row, 4).setValue("已跳過");    // D欄：狀態
   sheet.getRange(row, 10).setValue(new Date()); // J欄：更新時間
-  return { success: true, id: id, nextTaskCreated: nextTaskCreated };
+  var res = { success: true, id: id, nextTaskCreated: nextTaskCreated };
+  wbSyncTaskCalendarInto_(res, sheet, id);
+  return res;
 }
 
 // 只改狀態（任務清單打勾／取消打勾用）：不帶整筆任務過來，避免用某台裝置的舊資料
@@ -1674,9 +1693,10 @@ function setTaskStatus_(p) {
   if (!newStatus) throw new Error("缺少狀態");
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName("任務");
+  wbEnsureTaskCalCols_(sheet);
   var row = findRowByIdText_(sheet, id);
   if (row === -1) throw new Error("找不到任務：" + id);
-  var existing = sheet.getRange(row, 1, 1, 11).getValues()[0]; // A~K
+  var existing = sheet.getRange(row, 1, 1, 13).getValues()[0]; // A~M
   var previousStatus = existing[3];
   sheet.getRange(row, 4).setValue(newStatus);   // D欄：狀態
   sheet.getRange(row, 10).setValue(new Date()); // J欄：更新時間
@@ -1692,10 +1712,13 @@ function setTaskStatus_(p) {
       "備註": existing[7],
       "分類": catMap[id] || [],
       "所屬專案": existing[10],
-      "子任務": subMap[id] || []
+      "子任務": subMap[id] || [],
+      "寫進日曆": existing[11] === true
     }, repeatRuleRaw, normalizeDate_(existing[4]));
   }
-  return { success: true, id: id, nextTaskCreated: nextTaskCreated };
+  var res = { success: true, id: id, nextTaskCreated: nextTaskCreated };
+  wbSyncTaskCalendarInto_(res, sheet, id);
+  return res;
 }
 
 // 一次改多筆任務的到期日（只動 E 到期日、J 更新時間，其他欄位不碰；重複規則不變）。
@@ -1724,18 +1747,102 @@ function setTaskDues_(p) {
     sheet.getRange(row, 5).setValue(it["到期日"]); // E欄：到期日
     sheet.getRange(row, 10).setValue(now);          // J欄：更新時間
   });
-  return { success: true, updated: items.length };
+  var res = { success: true, updated: items.length };
+  // 有勾「寫進日曆」（或之前已經建過日曆行程）的才去動日曆
+  items.forEach(function (it) {
+    var r = data[rowOf[it["任務ID"]] - 1];
+    if (r[11] === true || (r[12] !== "" && r[12] !== null && r[12] !== undefined)) wbSyncTaskCalendarInto_(res, sheet, it["任務ID"]);
+  });
+  return res;
 }
 
 function deleteTask_(p) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var id = p["任務ID"];
   if (!id) throw new Error("缺少任務ID");
-  deleteRowsWhereIdEquals_(ss.getSheetByName("任務"), id);
+  var res = { success: true, id: id };
+  // 先把日曆上的行程刪掉（這筆任務有建過才會動到日曆）
+  var taskSheet = ss.getSheetByName("任務");
+  var row = findRowByIdText_(taskSheet, id);
+  if (row !== -1 && taskSheet.getLastColumn() >= 13) {
+    var eventId = taskSheet.getRange(row, 13).getValue();
+    if (eventId) wbCalendarTry_(res, function () { wbCalendarRemoveEvent_(String(eventId)); });
+  }
+  deleteRowsWhereIdEquals_(taskSheet, id);
   deleteRowsWhereIdEquals_(ss.getSheetByName("任務分類對照"), id);
   deleteRowsWhereIdEquals_(ss.getSheetByName("子任務"), id);
-  return { success: true, id: id };
+  return res;
 }
+
+// ---------------- 任務 → Google 日曆 ----------------
+// 只有使用者在任務上勾了「寫進日曆」的才會同步，同步到預設的 Google 日曆（建一個全天行程）：
+//  - 勾了而且有到期日 → 在到期日那天建全天行程，標題就是任務名稱；改名稱或改日期，行程跟著改
+//  - 標成「已完成」→ 行程保留當紀錄，標題前面加「✅ 」；改回未完成就拿掉
+//  - 取消勾選、拿掉到期日、標成已取消／已跳過、刪除任務 → 行程刪掉
+// 行程的 ID 存在任務的 M 欄（日曆事件ID），之後都改同一個行程；使用者自己在日曆把行程刪了，下次同步會重建。
+// 日曆出錯（例如還沒授權）不會讓任務存檔失敗：任務照存，回應裡多一個 calendarError 給前端提示。
+var WB_TASK_CAL_HEADERS_ = ["寫進日曆", "日曆事件ID"]; // L、M 欄（後來才加的欄位）
+var WB_TASK_CAL_DONE_PREFIX_ = "✅ ";
+
+// 舊試算表沒有 L、M 欄的表頭就補上（已經有就不動）
+function wbEnsureTaskCalCols_(sheet) {
+  var need = 13;
+  if (sheet.getMaxColumns() < need) sheet.insertColumnsAfter(sheet.getMaxColumns(), need - sheet.getMaxColumns());
+  var head = sheet.getRange(1, 12, 1, 2).getValues()[0];
+  for (var i = 0; i < WB_TASK_CAL_HEADERS_.length; i++) {
+    if (head[i] === WB_TASK_CAL_HEADERS_[i]) continue;
+    if (head[i] !== "" && head[i] !== null) { Logger.log("任務第 " + (12 + i) + " 欄已經有別的表頭，沒有補「" + WB_TASK_CAL_HEADERS_[i] + "」"); continue; }
+    sheet.getRange(1, 12 + i).setValue(WB_TASK_CAL_HEADERS_[i]);
+  }
+}
+
+function wbCalendarTry_(res, fn) {
+  try { fn(); }
+  catch (e) {
+    var msg = String((e && e.message) || e);
+    Logger.log("同步 Google 日曆失敗：" + msg);
+    res.calendarError = /permission|授權|authoriz/i.test(msg)
+      ? "任務已儲存，但還沒授權存取 Google 日曆，所以沒有寫進日曆。請到 Apps Script 執行一次 calendarAuthCheck 授權。"
+      : "任務已儲存，但寫進 Google 日曆失敗：" + msg.slice(0, 120);
+  }
+}
+
+function wbCalendarRemoveEvent_(eventId) {
+  var ev = CalendarApp.getDefaultCalendar().getEventById(eventId);
+  if (ev) ev.deleteEvent();
+}
+
+// 依任務現在的資料（直接讀試算表那一列）決定日曆該長什麼樣子，然後建立／修改／刪除行程
+function wbSyncTaskCalendar_(sheet, id) {
+  var row = findRowByIdText_(sheet, id);
+  if (row === -1) return;
+  var r = sheet.getRange(row, 1, 1, 13).getValues()[0];
+  var name = String(r[1] || "").trim() || "（未命名任務）";
+  var status = r[3] || "";
+  var due = normalizeDate_(r[4]);
+  var wanted = r[11] === true;
+  var eventId = r[12] ? String(r[12]) : "";
+  var keep = wanted && /^\d{4}-\d{2}-\d{2}$/.test(String(due || "")) && status !== "已取消" && status !== "已跳過";
+  if (!keep && !eventId) return; // 沒勾、也沒建過行程：完全不碰日曆
+  var cal = CalendarApp.getDefaultCalendar();
+  var ev = eventId ? cal.getEventById(eventId) : null;
+  if (!keep) {
+    if (ev) ev.deleteEvent();
+    sheet.getRange(row, 13).setValue("");
+    return;
+  }
+  var title = (status === "已完成" ? WB_TASK_CAL_DONE_PREFIX_ : "") + name;
+  var day = WbLogic.parseYmd(due);
+  if (!ev) {
+    ev = cal.createAllDayEvent(title, day, { description: "由個人工作台建立（任務 " + id + "）。在工作台改日期、完成或刪除任務，這個行程會跟著更新。" });
+    sheet.getRange(row, 13).setValue(wbText_(ev.getId()));
+    return;
+  }
+  if (ev.getTitle() !== title) ev.setTitle(title);
+  var cur = ev.isAllDayEvent() ? formatYmd_(ev.getAllDayStartDate()) : "";
+  if (cur !== due) ev.setAllDayDate(day);
+}
+function wbSyncTaskCalendarInto_(res, sheet, id) { wbCalendarTry_(res, function () { wbSyncTaskCalendar_(sheet, id); }); }
 
 // ---------------- 專案 ----------------
 // 「專案」是比「任務」高一層的容器，有自己的期間（開始日～結束日），
@@ -3086,8 +3193,22 @@ function onOpen() {
     .addItem('開啟／關閉每週自動備份', 'menuToggleWeeklyBackup')
     .addSeparator()
     .addItem('推播通知：安裝排程／授權', 'menuPushSetup')
+    .addItem('Google 日曆：授權／檢查', 'menuCalendarSetup')
     .addToUi();
 }
+
+/**
+ * 任務「寫進日曆」第一次使用：在 Apps Script 編輯器選這個函式按「執行」，讓 Google 跳出授權（存取 Google 日曆）。
+ * 結果寫在執行記錄。部署新版本後如果 Google 要求重新授權，也是執行這個。
+ */
+function calendarAuthCheck() {
+  var msg;
+  try { msg = '可以存取 Google 日曆：' + CalendarApp.getDefaultCalendar().getName(); }
+  catch (e) { msg = '還沒有權限存取 Google 日曆：' + String(e && e.message || e).slice(0, 160); }
+  Logger.log(msg);
+  return msg;
+}
+function menuCalendarSetup() { SpreadsheetApp.getUi().alert('Google 日曆', calendarAuthCheck(), SpreadsheetApp.getUi().ButtonSet.OK); }
 
 /** 每小時排程：到了各支手機各時段設定的時間，有事就推播通知（詳見 WbPush） */
 function pushJob() {

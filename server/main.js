@@ -36,8 +36,22 @@ function onOpen() {
     .addItem('開啟／關閉每週自動備份', 'menuToggleWeeklyBackup')
     .addSeparator()
     .addItem('推播通知：安裝排程／授權', 'menuPushSetup')
+    .addItem('Google 日曆：授權／檢查', 'menuCalendarSetup')
     .addToUi();
 }
+
+/**
+ * 任務「寫進日曆」第一次使用：在 Apps Script 編輯器選這個函式按「執行」，讓 Google 跳出授權（存取 Google 日曆）。
+ * 結果寫在執行記錄。部署新版本後如果 Google 要求重新授權，也是執行這個。
+ */
+function calendarAuthCheck() {
+  var msg;
+  try { msg = '可以存取 Google 日曆：' + CalendarApp.getDefaultCalendar().getName(); }
+  catch (e) { msg = '還沒有權限存取 Google 日曆：' + String(e && e.message || e).slice(0, 160); }
+  Logger.log(msg);
+  return msg;
+}
+function menuCalendarSetup() { SpreadsheetApp.getUi().alert('Google 日曆', calendarAuthCheck(), SpreadsheetApp.getUi().ButtonSet.OK); }
 
 /** 每小時排程：到了各支手機各時段設定的時間，有事就推播通知（詳見 WbPush） */
 function pushJob() {

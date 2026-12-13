@@ -328,8 +328,28 @@ function createMocks() {
       },
     },
   };
+  // CalendarApp（任務寫進日曆用）：只模擬預設日曆的全天行程。state.calendar.denied = true 模擬「還沒授權」
+  state.calendar = { events: [], seq: 0, denied: false, calls: 0 };
+  const ymdOf = (d) => Utilities.formatDate(d, 'Asia/Taipei', 'yyyy-MM-dd');
+  const calGuard = () => { state.calendar.calls += 1; if (state.calendar.denied) throw new Error('You do not have permission to call CalendarApp.getDefaultCalendar. Required permissions: https://www.googleapis.com/auth/calendar'); };
+  const mkEvent = (title, date, opts) => {
+    const ev = { id: 'evt' + (++state.calendar.seq) + '@google.com', title, date: ymdOf(date), description: (opts && opts.description) || '', deleted: false };
+    ev.getId = () => ev.id; ev.getTitle = () => ev.title; ev.setTitle = (t) => { ev.title = t; return ev; };
+    ev.isAllDayEvent = () => true;
+    ev.getAllDayStartDate = () => { const [y, m, d] = ev.date.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d) - TZ_MS); };
+    ev.setAllDayDate = (d) => { ev.date = ymdOf(d); return ev; };
+    ev.deleteEvent = () => { ev.deleted = true; };
+    return ev;
+  };
+  const defaultCal = {
+    getName: () => (calGuard(), 'owner@example.com'),
+    createAllDayEvent: (title, date, opts) => { calGuard(); const ev = mkEvent(title, date, opts); state.calendar.events.push(ev); return ev; },
+    getEventById: (id) => { calGuard(); return state.calendar.events.find((e) => e.id === id && !e.deleted) || null; },
+  };
+  const CalendarApp = { getDefaultCalendar: () => { calGuard(); return defaultCal; } };
+  state.calendar.live = () => state.calendar.events.filter((e) => !e.deleted);
   const Session = { getScriptTimeZone: () => 'Asia/Taipei', getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }), getActiveUser: () => ({ getEmail: () => 'owner@example.com' }) };
-  return { state, newSheet, setActive: (ss) => { active = ss; }, globals: { SpreadsheetApp, DriveApp, PropertiesService, CacheService, LockService, Utilities, ContentService, ScriptApp, Logger, MailApp, Session, Sheets, UrlFetchApp } };
+  return { state, newSheet, setActive: (ss) => { active = ss; }, globals: { SpreadsheetApp, CalendarApp, DriveApp, PropertiesService, CacheService, LockService, Utilities, ContentService, ScriptApp, Logger, MailApp, Session, Sheets, UrlFetchApp } };
 }
 
 module.exports = { createMocks, MockSheet, MockSpreadsheet };

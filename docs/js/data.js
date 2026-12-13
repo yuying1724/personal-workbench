@@ -109,6 +109,8 @@ export async function write(action, payload, opts = {}) {
   }
   state.pendingWrites--;
   state.adminStale = true;
+  // 任務有勾「寫進日曆」但日曆那邊沒成功（例如還沒授權）：任務已經存好，另外提示一下
+  if (res.data && res.data.calendarError) setTimeout(() => toast(res.data.calendarError, { kind: 'bad', ms: 10000 }), 600);
   const kind = action.replace(/^(create|update|delete|skip|set|add|rename)_/, '');
   // 改選項名稱會連動改到各模組的資料，所以整包重抓
   const wanted = action === 'rename_option' ? ['bootstrap'] : RELOAD_AFTER[kind] || ['bootstrap'];

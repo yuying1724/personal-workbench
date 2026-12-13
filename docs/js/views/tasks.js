@@ -222,7 +222,8 @@ export function taskRow(t, groupKey, select) {
     check,
     h('button', { type: 'button', class: 'grow item-main', onclick: () => (select ? select.toggle(t) : openTaskForm(t['任務ID'])) },
       h('div', { class: 't wraptext' }, t['星標'] ? icon('starFill', 'star') : null, t['星標'] ? ' ' : null, t['任務名稱'] || '（未命名）',
-        t['重複規則'] ? h('span', { class: 'muted', title: '重複：' + repeatRuleLabel(t['重複規則']) }, ' ', icon('repeat')) : null),
+        t['重複規則'] ? h('span', { class: 'muted', title: '重複：' + repeatRuleLabel(t['重複規則']) }, ' ', icon('repeat')) : null,
+        t['寫進日曆'] === true && t['到期日'] ? h('span', { class: 'muted', title: '已寫進 Google 日曆', 'data-testid': 'task-cal-icon' }, ' ', icon('calendar')) : null),
       withDots.length ? h('div', { class: 's wraptext' }, withDots) : null),
     canSkipTask(t) && !select ? h('button', { type: 'button', class: 'icon-btn', title: '跳過本次', 'aria-label': '跳過本次', onclick: () => skipTask(t) }, icon('skip')) : null);
 }
@@ -258,6 +259,7 @@ export function taskPayload(t, patch) {
   return Object.assign({
     '任務ID': t['任務ID'], '任務名稱': t['任務名稱'], '優先順序': t['優先順序'], '狀態': t['狀態'], '到期日': t['到期日'], '星標': t['星標'],
     '重複規則': t['重複規則'], '備註': t['備註'], '分類': t['分類'], '所屬專案': t['所屬專案'], '子任務': t['子任務'],
+    '寫進日曆': t['寫進日曆'] === true,
   }, patch || {});
 }
 
@@ -321,6 +323,14 @@ export function openTaskForm(id, defaults = {}) {
   // 新增時預設今天（要沒有到期日就按「無日期」）；呼叫端有指定（包含指定成空的）就照它的
   const due = dateField('到期日', t ? t['到期日'] || '' : ('到期日' in defaults ? defaults['到期日'] || '' : todayStr(0)), { quick: [['今天', () => todayStr(0)], ['明天', () => todayStr(1)], ['3 天後', () => todayStr(3)], ['這週日', thisSundayStr], ['無日期', '']], emptyHint: '沒有到期日' });
   const star = checkField('星標（重要）', t ? t['星標'] === true : !!defaults['星標']);
+  // 寫進 Google 日曆：只有勾了的任務才會在到期日那天建全天行程（改日期、完成、刪除會跟著更新）
+  const calHint = h('div', { class: 'hint', 'data-testid': 'cal-hint' });
+  const calendar = checkField('寫進 Google 日曆', t ? t['寫進日曆'] === true : !!defaults['寫進日曆'], () => paintCalHint());
+  calendar.input.setAttribute('data-testid', 'task-calendar');
+  function paintCalHint() {
+    calHint.textContent = !calendar.checked ? '' : due.value ? '會在到期日當天建一個全天行程，改日期或完成時跟著更新。' : '要有到期日才會寫進日曆。';
+  }
+  const calEl = h('div', null, calendar.el, calHint);
   const notes = textField('備註', t ? t['備註'] : '', { multiline: true, rows: 2 });
 
   // ---- 重複 ----
@@ -369,11 +379,15 @@ export function openTaskForm(id, defaults = {}) {
     name.el, cats.el, pickupEl, project.el,
     due.el,
     star.el,
+    calEl,
     field('重複（完成時自動產生下一筆）', h('div', { class: 'stack-sm' }, freq, intervalRow, wd.el, lastDay.el, custom, endBox)),
     notes.el,
     field('子任務', h('div', null, subList, h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { const r = addSubRow('', false); r.querySelector('input[type=text]').focus(); } }, icon('plus'), '新增子任務'))));
   syncRepeat();
   syncPickup();
+  paintCalHint();
+  due.input.addEventListener('input', paintCalHint);
+  due.input.addEventListener('change', paintCalHint); // 「今天／明天／無日期」快選也會觸發 change
 
   async function save(btn) {
     err.show('');
@@ -402,6 +416,7 @@ export function openTaskForm(id, defaults = {}) {
       '備註': notes.value,
       '分類': cats.value,
       '所屬專案': project.value,
+      '寫進日曆': calendar.checked,
       '子任務': [...subList.children].map((row) => ({ '內容': row.querySelector('input[type=text]').value.trim(), '完成': row.querySelector('input[type=checkbox]').checked })).filter((x) => x['內容']),
     };
     if (!payload['任務名稱']) { err.show('請填任務名稱', name.el); return; }
