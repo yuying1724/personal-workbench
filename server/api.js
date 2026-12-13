@@ -4,7 +4,7 @@
  * 除了 ping / login，其他操作都要有效的工作階段碼（裝置授權碼＋PIN 登入後取得）。
  * 各模組的讀寫邏輯沿用 server/legacy.js（原本 Api.gs 的函式），這裡只負責驗證與分派。
  */
-var WB_VERSION = '2.12.0';
+var WB_VERSION = '2.13.0';
 var WbClock = { now: function () { return Date.now(); } };
 
 function WbFail(code, message, extra) {
@@ -23,7 +23,7 @@ var WbApi = (function () {
   var READS = {
     courses: getCourses_, course_stats: getCourseStats_,
     subscriptions: getSubscriptions_, subscription_stats: getSubscriptionStats_,
-    tasks: getTasks_, task_stats: getTaskStats_,
+    tasks: getTasks_, task_stats: getTaskStats_, task_calendars: getTaskCalendars_,
     projects: getProjects_, project_stats: getProjectStats_,
     habits: getHabits_, habit_stats: getHabitStats_,
     diaries: getDiaries_, diary_stats: getDiaryStats_,

@@ -126,3 +126,87 @@ test('還沒授權日曆：任務照存，回應帶 calendarError 提示怎麼�
   assert.equal(cal.live().length, 1);
   assert.match(b.ctx.calendarAuthCheck(), /可以存取/);
 });
+
+// ---------- 選要寫進哪個日曆（2.13.0） ----------
+const PERSONAL = 'personal@group.calendar.google.com';
+const FAMILY = 'family@group.calendar.google.com';
+const DEFAULT_CAL = 'owner@example.com';
+
+test('task_calendars：列出自己的日曆（預設日曆排第一個），記住上次選的日曆', () => {
+  const { b, ok } = setup();
+  const r = ok(b.call('task_calendars'));
+  assert.equal(r.defaultId, DEFAULT_CAL);
+  assert.deepEqual(r.calendars.map((c) => c.name), ['owner@example.com', 'Personal', '家庭']);
+  assert.equal(r.calendars[0].primary, true);
+  assert.equal(r.lastId, '');
+  ok(b.call('create_task', Object.assign({}, base, { '到期日': '2026-04-01', '寫進日曆': true, '日曆': PERSONAL })));
+  assert.equal(ok(b.call('task_calendars')).lastId, PERSONAL);
+  // 沒勾寫進日曆的任務不會改到「上次選的」
+  ok(b.call('create_task', Object.assign({}, base, { '到期日': '2026-04-01', '日曆': FAMILY })));
+  assert.equal(ok(b.call('task_calendars')).lastId, PERSONAL);
+});
+
+test('選了日曆就寫進那個日曆；改選別的日曆會把行程搬過去（舊的刪掉、新的建起來）', () => {
+  const { b, cal, task, ok } = setup();
+  const r = ok(b.call('create_task', Object.assign({}, base, { '到期日': '2026-04-01', '寫進日曆': true, '日曆': PERSONAL })));
+  assert.equal(cal.live().length, 1);
+  assert.equal(cal.live()[0].calId, PERSONAL);
+  assert.equal(task(r.id)['日曆'], PERSONAL);
+  assert.equal(task(r.id)['行程所在日曆'], PERSONAL);
+  assert.deepEqual(b.ss.sheet('任務').dump()[0].slice(11, 15), ['寫進日曆', '日曆事件ID', '日曆', '行程所在日曆']);
+
+  ok(b.call('update_task', Object.assign({}, base, { '任務ID': r.id, '到期日': '2026-04-01', '寫進日曆': true, '日曆': FAMILY })));
+  assert.equal(cal.live().length, 1, '只剩一個行程');
+  assert.equal(cal.live()[0].calId, FAMILY);
+  assert.equal(task(r.id)['行程所在日曆'], FAMILY);
+  assert.equal(task(r.id)['日曆事件ID'], cal.live()[0].id);
+
+  // 沒帶「日曆」欄位（舊版前端／只改狀態）就保留原本選的
+  ok(b.call('update_task', Object.assign({}, base, { '任務ID': r.id, '到期日': '2026-04-02', '寫進日曆': true })));
+  assert.equal(task(r.id)['日曆'], FAMILY);
+  assert.equal(cal.live()[0].calId, FAMILY);
+  assert.equal(cal.live()[0].date, '2026-04-02');
+
+  ok(b.call('delete_task', { '任務ID': r.id }));
+  assert.equal(cal.live().length, 0, '刪任務會刪掉在「家庭」日曆的行程');
+});
+
+test('2.12.0 建在預設日曆的舊行程：選預設日曆不會重建，選別的日曆才搬', () => {
+  const { b, cal, task, ok } = setup();
+  const r = ok(b.call('create_task', Object.assign({}, base, { '到期日': '2026-04-01', '寫進日曆': true })));
+  const first = cal.live()[0];
+  assert.equal(first.calId, DEFAULT_CAL);
+  // 模擬 2.12.0 的資料：O 欄（行程所在日曆）是空的
+  const sh = b.ss.sheet('任務');
+  const rowIdx = sh.dump().findIndex((row) => row[0] === r.id);
+  sh.getRange(rowIdx + 1, 15).setValue('');
+  ok(b.call('update_task', Object.assign({}, base, { '任務ID': r.id, '到期日': '2026-04-01', '寫進日曆': true, '日曆': DEFAULT_CAL })));
+  assert.equal(cal.live().length, 1);
+  assert.equal(cal.live()[0].id, first.id, '同一個行程，沒有重建');
+  ok(b.call('update_task', Object.assign({}, base, { '任務ID': r.id, '到期日': '2026-04-01', '寫進日曆': true, '日曆': PERSONAL })));
+  assert.equal(cal.live().length, 1);
+  assert.equal(cal.live()[0].calId, PERSONAL);
+  assert.equal(task(r.id)['行程所在日曆'], PERSONAL);
+});
+
+test('選的日曆被刪掉了就寫進預設日曆；取消勾選會刪掉選定日曆裡的行程', () => {
+  const { b, cal, ok } = setup();
+  cal.cals = cal.cals.filter((c) => c.getId() !== FAMILY);
+  const r = ok(b.call('create_task', Object.assign({}, base, { '到期日': '2026-04-01', '寫進日曆': true, '日曆': FAMILY })));
+  assert.equal(r.calendarError, undefined);
+  assert.equal(cal.live()[0].calId, DEFAULT_CAL);
+  ok(b.call('update_task', Object.assign({}, base, { '任務ID': r.id, '到期日': '2026-04-01', '寫進日曆': true, '日曆': PERSONAL })));
+  assert.equal(cal.live()[0].calId, PERSONAL);
+  ok(b.call('update_task', Object.assign({}, base, { '任務ID': r.id, '到期日': '2026-04-01', '寫進日曆': false, '日曆': PERSONAL })));
+  assert.equal(cal.live().length, 0);
+});
+
+test('重複任務的下一輪寫進同一個日曆', () => {
+  const { b, cal, ok } = setup();
+  const rule = JSON.stringify({ freq: 'month', interval: 1 });
+  const r = ok(b.call('create_task', Object.assign({}, base, { '任務名稱': '繳房租', '到期日': '2026-04-05', '重複規則': rule, '寫進日曆': true, '日曆': FAMILY })));
+  ok(b.call('set_task_status', { '任務ID': r.id, '狀態': '已完成' }));
+  const next = b.call('tasks').data.find((t) => t['到期日'] === '2026-05-05');
+  assert.equal(next['日曆'], FAMILY);
+  assert.deepEqual(cal.live().map((e) => [e.date, e.calId]).sort(), [['2026-04-05', FAMILY], ['2026-05-05', FAMILY]]);
+});

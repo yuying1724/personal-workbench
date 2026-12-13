@@ -3,6 +3,7 @@ import { icon } from '../icons.js';
 import { state, notify } from '../store.js';
 import WbLogic from '../shared-logic.js';
 import { write, saveRow, deleteRow, systemName } from '../data.js';
+import { call } from '../api.js';
 import { openSheet, confirmDialog, withBusy, errorText, toast } from '../ui.js';
 import {
   todayStr, thisSundayStr, dateLabel, decodeRepeatRule, encodeRepeatRule, repeatRuleLabel, canSkipTask, uniqueValues, TASK_CLOSED,
@@ -12,7 +13,14 @@ import {
 } from './common.js';
 
 const DEFAULT_TASK_CAT = '代辦清單'; // 新增任務時預設選起來的分類
-const SHOPPING_CAT = '購物';          // 選了這個分類，表單多一排「取貨地點」，名稱自動組成「[取貨-地點]品名」
+const SHOPPING_CAT = '購物';
+// 「寫進哪個日曆」選單的清單：第一次用到才跟後端要，之後這次開著 App 都用同一份（失敗就下次再試）
+let calListPromise = null;
+function loadCalendars() {
+  if (!calListPromise) calListPromise = call('task_calendars').catch((e) => { calListPromise = null; throw e; });
+  return calListPromise;
+}
+          // 選了這個分類，表單多一排「取貨地點」，名稱自動組成「[取貨-地點]品名」
 
 const GROUPS = [
   { key: 'overdue', label: '以前的' },
@@ -259,7 +267,7 @@ export function taskPayload(t, patch) {
   return Object.assign({
     '任務ID': t['任務ID'], '任務名稱': t['任務名稱'], '優先順序': t['優先順序'], '狀態': t['狀態'], '到期日': t['到期日'], '星標': t['星標'],
     '重複規則': t['重複規則'], '備註': t['備註'], '分類': t['分類'], '所屬專案': t['所屬專案'], '子任務': t['子任務'],
-    '寫進日曆': t['寫進日曆'] === true,
+    '寫進日曆': t['寫進日曆'] === true, '日曆': t['日曆'] || '',
   }, patch || {});
 }
 
@@ -327,10 +335,33 @@ export function openTaskForm(id, defaults = {}) {
   const calHint = h('div', { class: 'hint', 'data-testid': 'cal-hint' });
   const calendar = checkField('寫進 Google 日曆', t ? t['寫進日曆'] === true : !!defaults['寫進日曆'], () => paintCalHint());
   calendar.input.setAttribute('data-testid', 'task-calendar');
+  // 寫進哪個日曆：勾了才出現；清單跟後端要（Google 日曆裡自己的日曆）。新增時預設選上次用的，編輯時選這筆任務原本的
+  const calPick = h('select', { 'aria-label': '寫進哪個日曆', 'data-testid': 'task-cal-pick' });
+  const calPickNote = h('div', { class: 'hint', 'data-testid': 'cal-pick-note' });
+  const calPickEl = h('div', { class: 'field', 'data-testid': 'cal-pick-field', style: { display: 'none' } }, h('span', { class: 'lbl' }, '寫進哪個日曆'), calPick, calPickNote);
+  let calLoaded = false;
+  function paintCalPick() {
+    calPickEl.style.display = calendar.checked ? '' : 'none';
+    if (!calendar.checked || calLoaded) return;
+    calPick.style.display = 'none';
+    calPickNote.textContent = '讀取你的日曆中…';
+    loadCalendars().then((r) => {
+      const list = (r && r.calendars) || [];
+      const want = t && t['日曆'] ? t['日曆'] : (t ? r.defaultId : (r.lastId || r.defaultId));
+      calPick.replaceChildren(...list.map((c) => h('option', { value: c.id, selected: c.id === want }, c.name + (c.primary ? '（預設）' : ''))));
+      if (!list.some((c) => c.id === want) && list.length) calPick.value = r.defaultId;
+      calLoaded = true;
+      calPick.style.display = '';
+      calPickNote.textContent = t && t['日曆'] && !list.some((c) => c.id === t['日曆']) ? '原本選的日曆已經不在了，會改寫進預設日曆。' : '';
+    }).catch(() => {
+      calPickNote.textContent = '讀不到你的日曆清單，這次會寫進原本的日曆（沒選過就是預設日曆）。';
+    });
+  }
   function paintCalHint() {
     calHint.textContent = !calendar.checked ? '' : due.value ? '會在到期日當天建一個全天行程，改日期或完成時跟著更新。' : '要有到期日才會寫進日曆。';
+    paintCalPick();
   }
-  const calEl = h('div', null, calendar.el, calHint);
+  const calEl = h('div', null, calendar.el, calHint, calPickEl);
   const notes = textField('備註', t ? t['備註'] : '', { multiline: true, rows: 2 });
 
   // ---- 重複 ----
@@ -417,6 +448,7 @@ export function openTaskForm(id, defaults = {}) {
       '分類': cats.value,
       '所屬專案': project.value,
       '寫進日曆': calendar.checked,
+      ...(calLoaded ? { '日曆': calPick.value } : {}), // 清單沒讀到就不送，後端保留原本選的
       '子任務': [...subList.children].map((row) => ({ '內容': row.querySelector('input[type=text]').value.trim(), '完成': row.querySelector('input[type=checkbox]').checked })).filter((x) => x['內容']),
     };
     if (!payload['任務名稱']) { err.show('請填任務名稱', name.el); return; }

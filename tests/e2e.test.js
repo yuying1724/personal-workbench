@@ -953,8 +953,13 @@ test('任務寫進 Google 日曆：表單勾選才寫、沒到期日會提示、
     await page.click('.fab'); await page.waitForSelector('.sheet');
     await page.fill('.sheet .field:has-text("任務名稱") input', '繳牌照稅');
     assert.equal(await page.isChecked('.sheet [data-testid=task-calendar]'), false, '預設不勾');
+    assert.equal(await page.isVisible('.sheet [data-testid=cal-pick-field]'), false, '沒勾就不顯示選日曆');
     await page.check('.sheet [data-testid=task-calendar]');
     assert.match(await page.locator('.sheet [data-testid=cal-hint]').innerText(), /全天行程/);
+    // 勾了才出現「寫進哪個日曆」：列出自己的日曆，預設選預設日曆；改選「家庭」
+    await page.waitForFunction(() => document.querySelectorAll('.sheet [data-testid=task-cal-pick] option').length === 3);
+    assert.equal(await page.inputValue('.sheet [data-testid=task-cal-pick]'), 'owner@example.com');
+    await page.selectOption('.sheet [data-testid=task-cal-pick]', { label: '家庭' });
     await page.click('.sheet .chip:text-is("無日期")');
     assert.match(await page.locator('.sheet [data-testid=cal-hint]').innerText(), /要有到期日/);
     await page.click('.sheet .chip:text-is("明天")');
@@ -966,6 +971,8 @@ test('任務寫進 Google 日曆：表單勾選才寫、沒到期日會提示、
     assert.equal(t['寫進日曆'], true);
     assert.equal(cal.live().length, 1);
     assert.equal(cal.live()[0].date, t['到期日']);
+    assert.equal(cal.live()[0].calId, 'family@group.calendar.google.com', '寫進選的「家庭」日曆');
+    assert.equal(t['日曆'], 'family@group.calendar.google.com');
     // 沒勾的任務不會進日曆
     await page.click('.fab'); await page.waitForSelector('.sheet');
     await page.fill('.sheet .field:has-text("任務名稱") input', '不用進日曆');
@@ -976,6 +983,8 @@ test('任務寫進 Google 日曆：表單勾選才寫、沒到期日會提示、
     // 編輯：取消勾選就移除行程
     await page.click(`.task-row[data-id="${t['任務ID']}"] .item-main`); await page.waitForSelector('.sheet');
     assert.equal(await page.isChecked('.sheet [data-testid=task-calendar]'), true);
+    await page.waitForFunction(() => document.querySelectorAll('.sheet [data-testid=task-cal-pick] option').length === 3);
+    assert.equal(await page.inputValue('.sheet [data-testid=task-cal-pick]'), 'family@group.calendar.google.com', '編輯時選的是原本的日曆');
     await page.uncheck('.sheet [data-testid=task-calendar]');
     await page.click('.sheet [data-testid=form-save]');
     await page.waitForSelector('.sheet', { state: 'detached' });

@@ -328,12 +328,13 @@ function createMocks() {
       },
     },
   };
-  // CalendarApp（任務寫進日曆用）：只模擬預設日曆的全天行程。state.calendar.denied = true 模擬「還沒授權」
+  // CalendarApp（任務寫進日曆用）：模擬幾個自己的日曆和裡面的全天行程。state.calendar.denied = true 模擬「還沒授權」
+  // 預設日曆的 ID 是 owner@example.com；另外有「Personal」「家庭」兩個自己建的日曆（state.calendar.cals 可以增刪）
   state.calendar = { events: [], seq: 0, denied: false, calls: 0 };
   const ymdOf = (d) => Utilities.formatDate(d, 'Asia/Taipei', 'yyyy-MM-dd');
   const calGuard = () => { state.calendar.calls += 1; if (state.calendar.denied) throw new Error('You do not have permission to call CalendarApp.getDefaultCalendar. Required permissions: https://www.googleapis.com/auth/calendar'); };
-  const mkEvent = (title, date, opts) => {
-    const ev = { id: 'evt' + (++state.calendar.seq) + '@google.com', title, date: ymdOf(date), description: (opts && opts.description) || '', deleted: false };
+  const mkEvent = (calId, title, date, opts) => {
+    const ev = { id: 'evt' + (++state.calendar.seq) + '@google.com', calId, title, date: ymdOf(date), description: (opts && opts.description) || '', deleted: false };
     ev.getId = () => ev.id; ev.getTitle = () => ev.title; ev.setTitle = (t) => { ev.title = t; return ev; };
     ev.isAllDayEvent = () => true;
     ev.getAllDayStartDate = () => { const [y, m, d] = ev.date.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d) - TZ_MS); };
@@ -341,12 +342,19 @@ function createMocks() {
     ev.deleteEvent = () => { ev.deleted = true; };
     return ev;
   };
-  const defaultCal = {
-    getName: () => (calGuard(), 'owner@example.com'),
-    createAllDayEvent: (title, date, opts) => { calGuard(); const ev = mkEvent(title, date, opts); state.calendar.events.push(ev); return ev; },
-    getEventById: (id) => { calGuard(); return state.calendar.events.find((e) => e.id === id && !e.deleted) || null; },
+  const mkCal = (id, name) => ({
+    getId: () => id,
+    getName: () => (calGuard(), name),
+    createAllDayEvent: (title, date, opts) => { calGuard(); const ev = mkEvent(id, title, date, opts); state.calendar.events.push(ev); return ev; },
+    getEventById: (eid) => { calGuard(); return state.calendar.events.find((e) => e.id === eid && e.calId === id && !e.deleted) || null; },
+  });
+  const DEFAULT_CAL_ID = 'owner@example.com';
+  state.calendar.cals = [mkCal(DEFAULT_CAL_ID, 'owner@example.com'), mkCal('personal@group.calendar.google.com', 'Personal'), mkCal('family@group.calendar.google.com', '家庭')];
+  const CalendarApp = {
+    getDefaultCalendar: () => { calGuard(); return state.calendar.cals.find((c) => c.getId() === DEFAULT_CAL_ID); },
+    getCalendarById: (id) => { calGuard(); return state.calendar.cals.find((c) => c.getId() === id) || null; },
+    getAllOwnedCalendars: () => { calGuard(); return state.calendar.cals.slice(); },
   };
-  const CalendarApp = { getDefaultCalendar: () => { calGuard(); return defaultCal; } };
   state.calendar.live = () => state.calendar.events.filter((e) => !e.deleted);
   const Session = { getScriptTimeZone: () => 'Asia/Taipei', getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }), getActiveUser: () => ({ getEmail: () => 'owner@example.com' }) };
   return { state, newSheet, setActive: (ss) => { active = ss; }, globals: { SpreadsheetApp, CalendarApp, DriveApp, PropertiesService, CacheService, LockService, Utilities, ContentService, ScriptApp, Logger, MailApp, Session, Sheets, UrlFetchApp } };
