@@ -733,9 +733,8 @@ test('想看清單：新增（只有名稱必填、集數想記才記）、依�
       await until(() => item(name), `「${name}」沒有存進後端`);
     };
     await a.login();
-    // 手機：從「更多」進來
-    await a.go('more');
-    await page.click('.main a.item:has-text("想看清單")');
+    // 手機：想看清單在底部分頁列，直接開
+    await a.go('watch');
     await page.waitForSelector('.page-head h1:has-text("想看清單")');
     await page.waitForSelector('.empty:has-text("還沒有東西")');
     assert.equal(await page.locator('[data-testid=watch-pick]').count(), 0, '清單是空的時候不顯示「幫我挑一部」');

@@ -3,10 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const url = require('node:url');
 
 async function load() {
   // 瀏覽器模組：Node 20+ 有 globalThis.crypto／btoa／atob，isSupported 用到的 window 沒有也沒關係
-  return import(path.join(__dirname, '..', 'docs', 'js', 'biometric.js'));
+  return import(url.pathToFileURL(path.join(__dirname, '..', 'docs', 'js', 'biometric.js')).href);
 }
 const b64u = (buf) => Buffer.from(buf).toString('base64url');
 
