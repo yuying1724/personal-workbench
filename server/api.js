@@ -4,7 +4,7 @@
  * 除了 ping / login，其他操作都要有效的工作階段碼（裝置授權碼＋PIN 登入後取得）。
  * 各模組的讀寫邏輯沿用 server/legacy.js（原本 Api.gs 的函式），這裡只負責驗證與分派。
  */
-var WB_VERSION = '2.14.0';
+var WB_VERSION = '2.14.1';
 var WbClock = { now: function () { return Date.now(); } };
 
 function WbFail(code, message, extra) {
@@ -175,9 +175,9 @@ var WbApi = (function () {
           if (overdue.length > 3) lines.push('…還有 ' + (overdue.length - 3) + ' 筆逾期');
         }
         if (subs.length) { count += subs.length; parts.push('💳 訂閱 ' + subs.length); subs.slice(0, 3).forEach(function (x) { lines.push('💳 ' + mdOf_(x['下次付款日']) + ' ' + x['產品']); }); }
-        // 財務系統「現在要處理」的事（有設定財務連結才會有；讀不到就略過，不影響其他提醒）
+        // 財務系統「現在要處理」的事：只有財務那邊有「分類待確認」時才加這一段（沒有就不提財務；讀不到也略過，不影響其他提醒）
         var fin = financeForPush_(nowMs);
-        if (fin && fin.count) {
+        if (fin && fin.count && fin.categoryChecks > 0) {
           count += fin.count; parts.push('💰 財務 ' + fin.count);
           fin.lines.slice(0, 3).forEach(function (l) { lines.push('💰 ' + String(l).replace(/^[•⚠]\s*/, '')); });
           if (fin.lines.length > 3) lines.push('…財務還有 ' + (fin.lines.length - 3) + ' 項');
@@ -203,7 +203,7 @@ var WbApi = (function () {
   }
 
   // ---------- 財務系統連結（唯讀） ----------
-  /** 總覽的「財務待辦」卡：p.refresh=true 不看快取。沒設定連結回 { configured:false }，前端就不顯示這張卡 */
+  /** 總覽的「財務待辦」卡：p.refresh=true 不看快取。沒設定連結回 { configured:false }；前端只在 categoryChecks > 0（財務有分類待確認）時顯示這張卡 */
   H.finance_todo = { fn: function (p, env) { return WbFinance.summary(env.now, !!(p && p.refresh)); } };
 
   /** 推播：前端 pushManager.subscribe 需要的公鑰、這個帳號目前訂閱的裝置、時段預設 */

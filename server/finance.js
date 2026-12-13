@@ -1,5 +1,5 @@
 /**
- * 財務系統連結：總覽的「財務待辦」卡、早上推播的財務那一行。
+ * 財務系統連結：總覽的「財務待辦」卡、早上推播的財務那一行（兩個都只在財務有「分類待確認」時才出現）。
  *  - 只讀不寫：向財務系統後端的 workbenchTodo 拿「現在要處理」的摘要（跟財務推播同一套判斷），財務那邊才是正本；
  *    在財務那邊處理完，下一次讀就不見了，工作台不存任何財務資料。
  *  - 連線設定存在 Script Properties（不進試算表、不進 GitHub）：FINANCE_URL＝財務後端網址（…/exec），
@@ -9,7 +9,7 @@
 var WbFinance = (function () {
   var URL_PROP = 'FINANCE_URL', KEY_PROP = 'FINANCE_KEY', SITE_PROP = 'FINANCE_SITE';
   var DEFAULT_SITE = 'https://yuying1724.github.io/finance-web/';
-  var CACHE_KEY = 'FIN_TODO_V1';
+  var CACHE_KEY = 'FIN_TODO_V2';
   var OK_TTL_SEC = 600, ERR_TTL_SEC = 120;
   var MAX_LINES = 12;
 
@@ -40,7 +40,15 @@ var WbFinance = (function () {
 
   function clean(s) { return String(s === null || s === undefined ? '' : s).replace(/[\u0000-\u001f]/g, ' ').slice(0, 200); }
 
-  /** 真的連一次財務後端（不看快取）；回傳 { ok, count, lines, today } 或 { ok:false, error } */
+  /** 分類待確認幾筆：財務後端（0.9.95 起）會直接給 categoryChecks；舊版沒有就從「分類待確認 N 筆」那一行讀 */
+  function categoryChecksOf(d, lines) {
+    var n = Number(d.categoryChecks);
+    if (d.categoryChecks !== undefined && d.categoryChecks !== null && isFinite(n)) return Math.max(0, Math.floor(n));
+    for (var i = 0; i < lines.length; i++) { var m = /分類待確認\s*(\d+)\s*筆/.exec(lines[i]); if (m) return Number(m[1]); }
+    return 0;
+  }
+
+  /** 真的連一次財務後端（不看快取）；回傳 { ok, count, lines, today, categoryChecks } 或 { ok:false, error } */
   function fetchNow() {
     var c = config();
     var res;
@@ -64,7 +72,7 @@ var WbFinance = (function () {
     }
     var d = body.data;
     var lines = (Array.isArray(d.lines) ? d.lines : []).map(clean).filter(Boolean);
-    return { ok: true, count: Math.max(0, Math.floor(Number(d.count) || 0)), lines: lines.slice(0, MAX_LINES), more: Math.max(0, lines.length - MAX_LINES), today: clean(d.today).slice(0, 10) };
+    return { ok: true, count: Math.max(0, Math.floor(Number(d.count) || 0)), categoryChecks: categoryChecksOf(d, lines), lines: lines.slice(0, MAX_LINES), more: Math.max(0, lines.length - MAX_LINES), today: clean(d.today).slice(0, 10) };
   }
 
   /**

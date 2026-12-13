@@ -994,7 +994,7 @@ test('任務寫進 Google 日曆：表單勾選才寫、沒到期日會提示、
   });
 });
 
-test('總覽的財務待辦卡：沒設定財務連結就不顯示；設定後列出財務現在要處理的事、重新讀取、連到財務網站待辦頁；讀不到顯示原因', { skip }, async () => {
+test('總覽的財務待辦卡：沒設定財務連結就不顯示；財務有分類待確認才顯示（列出現在要處理的事、重新讀取、連到財務網站待辦頁）；沒有分類待確認或讀不到就整張不顯示', { skip }, async () => {
   await withApp({}, async (a) => {
     await a.login();
     await a.page.waitForSelector('[data-testid=home-finance]', { state: 'attached' });
@@ -1017,7 +1017,21 @@ test('總覽的財務待辦卡：沒設定財務連結就不顯示；設定後�
     await a.page.waitForFunction(() => /現在要處理 1 件/.test(document.querySelector('[data-testid=finance-card]').innerText));
     a.s.backend.state.urlFetch.handler = () => ({ code: 200, body: { ok: false, error: { code: 'AUTH_FAILED', message: 'x' } } });
     await a.page.click('[data-testid=finance-refresh]');
-    await a.page.waitForFunction(() => /讀不到財務待辦/.test(document.querySelector('[data-testid=finance-card]').innerText));
-    assert.match(await card.innerText(), /金鑰不對/);
+    await card.waitFor({ state: 'detached' });
+    assert.equal(await a.page.locator('[data-testid=home-finance]').isVisible(), false, '讀不到：整個區塊不顯示');
+  });
+  // 財務有別的待辦、但沒有分類待確認：不顯示
+  await withApp({}, async (a) => {
+    const FIN_URL = 'https://script.google.com/macros/s/AKfycbFAKEfinance123/exec';
+    a.s.backend.ctx.WbFinance.setConfig(FIN_URL, 'b'.repeat(48));
+    let asked = 0;
+    a.s.backend.state.urlFetch.handler = () => { asked++; return { code: 200, body: { ok: true, data: { count: 1, today: '2026-12-13', categoryChecks: 0, lines: [lines[0]] } } }; };
+    await a.login();
+    await a.page.waitForSelector('[data-testid=home-finance]', { state: 'attached' });
+    for (let i = 0; i < 50 && !asked; i++) await a.page.waitForTimeout(100);
+    assert.ok(asked > 0, '有去問財務系統');
+    await a.page.waitForTimeout(300);
+    assert.equal(await a.page.locator('[data-testid=finance-card]').count(), 0, '沒有分類待確認就不顯示');
+    assert.equal(await a.page.locator('[data-testid=home-finance]').isVisible(), false);
   });
 });

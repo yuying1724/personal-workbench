@@ -1,5 +1,5 @@
 'use strict';
-/** 財務系統連結（唯讀）：沒設定就不顯示、讀財務後端的 workbenchTodo、快取、錯誤訊息、早上推播多一行財務 */
+/** 財務系統連結（唯讀）：沒設定就不顯示、讀財務後端的 workbenchTodo、快取、錯誤訊息；財務有分類待確認時早上推播才多一行財務 */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadBackend } = require('./helpers/backend.js');
@@ -106,7 +106,7 @@ test('財務回傳的文字會清掉控制字元、最多 12 行，多的算「�
   assert.ok(r.lines.every((l) => !/[\u0000-\u001f]/.test(l)));
 });
 
-test('早上推播：有財務待辦就多一個「💰 財務 N」和最多 3 行；中午／晚上不加；財務讀不到也照常推', () => {
+test('早上推播：財務有分類待確認就多一個「💰 財務 N」和最多 3 行；中午／晚上不加；財務讀不到也照常推', () => {
   const b = fresh(); link(b); finReplies(b, SAMPLE);
   const am = b.ctx.WbApi.pushSummary('morning', b.state.clock.now);
   assert.equal(am.count, 3);
@@ -129,4 +129,28 @@ test('財務那邊處理完（count 0）：早上推播不會因為財務多算'
   const r = b.call('finance_todo').data;
   assert.equal(r.ok, true);
   assert.equal(r.count, 0);
+});
+
+test('分類待確認筆數：財務後端有給 categoryChecks 就用它；舊版沒給就從「分類待確認 N 筆」那一行讀；都沒有是 0', () => {
+  const b = fresh(); link(b);
+  finReplies(b, { count: 2, today: TODAY, categoryChecks: 7, lines: ['• 12/18 丁銀信用卡 卡費 NT$5,000', '• 分類待確認 7 筆'] });
+  assert.equal(b.call('finance_todo').data.categoryChecks, 7);
+  finReplies(b, SAMPLE);
+  assert.equal(b.call('finance_todo', { refresh: true }).data.categoryChecks, 4, '舊版財務：從文字讀');
+  finReplies(b, { count: 1, today: TODAY, lines: ['• 12/18 丁銀信用卡 卡費 NT$5,000'] });
+  assert.equal(b.call('finance_todo', { refresh: true }).data.categoryChecks, 0);
+  finReplies(b, { count: 1, today: TODAY, categoryChecks: 0, lines: ['• 分類待確認 3 筆'] });
+  assert.equal(b.call('finance_todo', { refresh: true }).data.categoryChecks, 0, '有給數字就以數字為準');
+});
+
+test('早上推播：財務沒有分類待確認（就算有別的待辦）就不加財務那一段', () => {
+  const b = fresh(); link(b);
+  finReplies(b, { count: 2, today: TODAY, categoryChecks: 0, lines: ['⚠ 12/15 乙銀活存 不夠扣，差 NT$1,200', '• 12/18 丁銀信用卡 卡費 NT$5,000'] });
+  const am = b.ctx.WbApi.pushSummary('morning', b.state.clock.now);
+  assert.equal(am.count, 0);
+  assert.ok(!am.lines.some((l) => /財務|💰/.test(l)), JSON.stringify(am.lines));
+  const r = b.call('finance_todo').data;
+  assert.equal(r.ok, true);
+  assert.equal(r.count, 2);
+  assert.equal(r.categoryChecks, 0);
 });
