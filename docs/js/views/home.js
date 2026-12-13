@@ -9,6 +9,7 @@ import { habitsByTime } from './habits.js';
 import { openDiaryForm } from './diary.js';
 import { projectSummary } from './projects.js';
 import { watchRow, watchStats } from './watch.js';
+import { financeSection } from './finance.js';
 
 function sectionHead(title, ic, href) {
   return h('a', { class: 'section-link', href }, icon(ic), h('span', { class: 'grow' }, title), icon('chevronRight'));
@@ -38,6 +39,9 @@ export function renderHome(root) {
         h('ul', { class: 'list' }, focus.slice(0, 8).map((t) => h('li', null, taskRow(t, t['到期日'] < today ? 'overdue' : 'today')))),
         focus.length > 8 ? h('a', { class: 'link-btn', href: '#/tasks' }, `還有 ${focus.length - 8} 項，看全部`) : null)
         : h('div', { class: 'card muted small' }, '今天沒有到期的任務 🎉')),
+
+    // 財務系統「現在要處理」的事（唯讀；沒設定財務連結就不顯示）
+    financeSection(),
 
     h('section', { class: 'section' },
       sectionHead(systemName('習慣', '習慣'), 'fire', '#/habits'),

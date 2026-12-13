@@ -4,7 +4,7 @@
  * 除了 ping / login，其他操作都要有效的工作階段碼（裝置授權碼＋PIN 登入後取得）。
  * 各模組的讀寫邏輯沿用 server/legacy.js（原本 Api.gs 的函式），這裡只負責驗證與分派。
  */
-var WB_VERSION = '2.13.0';
+var WB_VERSION = '2.14.0';
 var WbClock = { now: function () { return Date.now(); } };
 
 function WbFail(code, message, extra) {
@@ -132,9 +132,15 @@ var WbApi = (function () {
     var list = rows.map(function (r) { return r[field]; });
     return list.slice(0, max).join('、') + (list.length > max ? '…等 ' + list.length + ' 個' : '');
   }
+  function financeForPush_(nowMs) {
+    try {
+      var f = WbFinance.summary(nowMs, false);
+      return f && f.ok ? f : null;
+    } catch (e) { return null; }
+  }
   /**
    * 推播用的摘要，依時段不同：
-   *  - morning（早上）：早上時段還沒打卡的習慣＋今天到期的任務（星標優先）＋逾期筆數＋3 天內要付款的訂閱
+   *  - morning（早上）：早上時段還沒打卡的習慣＋今天到期的任務（星標優先）＋逾期筆數＋3 天內要付款的訂閱＋財務系統現在要處理的事
    *  - noon（中午）：中午時段還沒打卡的習慣＋早上還沒補的
    *  - evening（晚上）：晚上時段還沒打卡的習慣＋今天到期還沒完成的任務
    *  - night（睡前）：今天該做但還沒打卡的全部習慣（含「不限」時段）
@@ -169,6 +175,13 @@ var WbApi = (function () {
           if (overdue.length > 3) lines.push('…還有 ' + (overdue.length - 3) + ' 筆逾期');
         }
         if (subs.length) { count += subs.length; parts.push('💳 訂閱 ' + subs.length); subs.slice(0, 3).forEach(function (x) { lines.push('💳 ' + mdOf_(x['下次付款日']) + ' ' + x['產品']); }); }
+        // 財務系統「現在要處理」的事（有設定財務連結才會有；讀不到就略過，不影響其他提醒）
+        var fin = financeForPush_(nowMs);
+        if (fin && fin.count) {
+          count += fin.count; parts.push('💰 財務 ' + fin.count);
+          fin.lines.slice(0, 3).forEach(function (l) { lines.push('💰 ' + String(l).replace(/^[•⚠]\s*/, '')); });
+          if (fin.lines.length > 3) lines.push('…財務還有 ' + (fin.lines.length - 3) + ' 項');
+        }
         if (am.length) { count += am.length; parts.push('✅ 習慣 ' + am.length); habitLine(am); }
       } else if (slot === 'noon') {
         var noon = byTime('中午'), amLeft = byTime('早上');
@@ -188,6 +201,10 @@ var WbApi = (function () {
       return { slot: slot, count: count, title: title, body: body, lines: lines, today: today, url: info.url };
     }, true);
   }
+
+  // ---------- 財務系統連結（唯讀） ----------
+  /** 總覽的「財務待辦」卡：p.refresh=true 不看快取。沒設定連結回 { configured:false }，前端就不顯示這張卡 */
+  H.finance_todo = { fn: function (p, env) { return WbFinance.summary(env.now, !!(p && p.refresh)); } };
 
   /** 推播：前端 pushManager.subscribe 需要的公鑰、這個帳號目前訂閱的裝置、時段預設 */
   H.push_info = { fn: function () { return { publicKey: WbWebPush.publicKey(), subscriptions: WbPush.listAll(), slots: WbPush.SLOT_INFO, order: WbPush.SLOTS, trigger: WbPush.hasTrigger(), badTokenAt: WbPush.badTokenAt() }; } };

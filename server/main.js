@@ -37,6 +37,7 @@ function onOpen() {
     .addSeparator()
     .addItem('推播通知：安裝排程／授權', 'menuPushSetup')
     .addItem('Google 日曆：授權／檢查', 'menuCalendarSetup')
+    .addItem('財務系統連結：設定／測試', 'menuFinanceLink')
     .addToUi();
 }
 
@@ -52,6 +53,37 @@ function calendarAuthCheck() {
   return msg;
 }
 function menuCalendarSetup() { SpreadsheetApp.getUi().alert('Google 日曆', calendarAuthCheck(), SpreadsheetApp.getUi().ButtonSet.OK); }
+
+/**
+ * 財務系統連結（總覽的「財務待辦」卡、早上推播的財務那一行）：
+ * 先在財務試算表選單「工作台連結：產生金鑰」拿到金鑰，再從這裡填財務後端網址和金鑰；存好會馬上連一次試試看。
+ * 兩個都留空＝取消連結。網址和金鑰只存在這個 Apps Script 的指令碼屬性，不會進試算表或 GitHub。
+ */
+function menuFinanceLink() {
+  var cur = WbFinance.config();
+  var has = !!(cur.url && cur.key);
+  if (has) {
+    var u = wbUi_();
+    var act = u.alert('財務系統連結', '目前已連結：' + cur.url + '\n\n按「是」重新測試；按「否」更換網址或金鑰；按「取消」離開。', u.ButtonSet.YES_NO_CANCEL);
+    if (act === u.Button.CANCEL || act === u.Button.CLOSE) return;
+    if (act === u.Button.YES) { wbAlert_('財務系統連結', financeTestText_()); return; }
+  }
+  var url = wbAsk_('財務系統連結（1/2）', '貼上財務系統後端網址（財務網站登入畫面「連線設定」裡那個，結尾是 /exec）。\n兩個欄位都留空會取消連結：');
+  if (url === null) return;
+  var key = wbAsk_('財務系統連結（2/2）', '貼上財務試算表選單「工作台連結：產生金鑰」顯示的金鑰：');
+  if (key === null) return;
+  try {
+    var r = WbFinance.setConfig(url, key);
+    if (r.cleared) { wbAlert_('已取消連結', '總覽不會再顯示財務待辦，早上推播也不會有財務那一行。'); return; }
+  } catch (e) { wbAlert_('沒有存', String(e && e.message || e)); return; }
+  wbAlert_('已存好', financeTestText_());
+}
+function financeTestText_() {
+  WbFinance.clearCache();
+  var r = WbFinance.fetchNow();
+  if (!r.ok) return '連線測試失敗：' + r.error;
+  return '連線成功。財務系統現在要處理 ' + r.count + ' 件' + (r.lines.length ? '：\n' + r.lines.slice(0, 6).join('\n') : '。') + '\n\n打開工作台的總覽就會看到這張卡。';
+}
 
 /** 每小時排程：到了各支手機各時段設定的時間，有事就推播通知（詳見 WbPush） */
 function pushJob() {

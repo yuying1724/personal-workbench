@@ -993,3 +993,31 @@ test('任務寫進 Google 日曆：表單勾選才寫、沒到期日會提示、
     assert.equal(await page.locator('[data-testid=task-cal-icon]').count(), 0);
   });
 });
+
+test('總覽的財務待辦卡：沒設定財務連結就不顯示；設定後列出財務現在要處理的事、重新讀取、連到財務網站待辦頁；讀不到顯示原因', { skip }, async () => {
+  await withApp({}, async (a) => {
+    await a.login();
+    await a.page.waitForSelector('[data-testid=home-finance]', { state: 'attached' });
+    await a.page.waitForTimeout(300);
+    assert.equal(await a.page.locator('[data-testid=finance-card]').count(), 0, '沒設定就不顯示');
+  });
+  const lines = ['⚠ 12/15 乙銀活存 不夠扣，差 NT$1,200', '• 分類待確認 4 筆'];
+  await withApp({}, async (a) => {
+    const FIN_URL = 'https://script.google.com/macros/s/AKfycbFAKEfinance123/exec';
+    a.s.backend.ctx.WbFinance.setConfig(FIN_URL, 'b'.repeat(48));
+    let n = 0;
+    a.s.backend.state.urlFetch.handler = (url) => { n++; return { code: 200, body: { ok: true, data: { count: n === 1 ? 2 : 1, today: '2026-12-13', lines: n === 1 ? lines : lines.slice(1) } } }; };
+    await a.login();
+    const card = a.page.locator('[data-testid=finance-card]');
+    await card.waitFor();
+    assert.match(await card.innerText(), /現在要處理 2 件/);
+    assert.equal(await a.page.locator('[data-testid=finance-lines] li').count(), 2);
+    assert.match(await a.page.locator('[data-testid=finance-open]').getAttribute('href'), /finance-web\/#\/todo$/);
+    await a.page.click('[data-testid=finance-refresh]');
+    await a.page.waitForFunction(() => /現在要處理 1 件/.test(document.querySelector('[data-testid=finance-card]').innerText));
+    a.s.backend.state.urlFetch.handler = () => ({ code: 200, body: { ok: false, error: { code: 'AUTH_FAILED', message: 'x' } } });
+    await a.page.click('[data-testid=finance-refresh]');
+    await a.page.waitForFunction(() => /讀不到財務待辦/.test(document.querySelector('[data-testid=finance-card]').innerText));
+    assert.match(await card.innerText(), /金鑰不對/);
+  });
+});
