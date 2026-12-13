@@ -1009,7 +1009,7 @@ test('總覽的財務待辦卡：沒設定財務連結就不顯示；財務有�
     const FIN_URL = 'https://script.google.com/macros/s/AKfycbFAKEfinance123/exec';
     a.s.backend.ctx.WbFinance.setConfig(FIN_URL, 'b'.repeat(48));
     let n = 0;
-    a.s.backend.state.urlFetch.handler = (url) => { n++; return { code: 200, body: { ok: true, data: { count: n === 1 ? 2 : 1, today: '2026-12-13', lines: n === 1 ? lines : lines.slice(1) } } }; };
+    a.s.backend.state.urlFetch.handler = (url, opts) => { if (JSON.parse(opts.payload).action === 'workbenchTodo') n++; return { code: 200, body: { ok: true, data: { count: n === 1 ? 2 : 1, today: '2026-12-13', lines: n === 1 ? lines : lines.slice(1) } } }; };
     await a.login();
     const card = a.page.locator('[data-testid=finance-card]');
     await card.waitFor();
@@ -1074,7 +1074,7 @@ test('訂閱頁改讀財務（2.16.0）：有財務連結時唯讀顯示財務�
     await a.page.waitForSelector('[data-testid=subs-fin-detail]');
     assert.match(await a.page.locator('[data-testid=subs-fin-detail]').innerText(), /丙銀信用卡/);
     assert.equal(await a.page.locator('[data-testid=subs-fin-detail] input').count(), 0, '沒有可以改的欄位');
-    await a.page.getByRole('button', { name: '關閉' }).click();
+    await a.page.click('.sheet [aria-label="關閉"]'); await a.page.waitForSelector('.sheet', { state: 'detached' });
     // + 打開財務的定期頁
     await a.page.click('.fab');
     assert.match(await a.page.evaluate(() => window.__opened), /finance-web\/#\/recurring$/);
