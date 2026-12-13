@@ -4,7 +4,7 @@
  * 除了 ping / login，其他操作都要有效的工作階段碼（裝置授權碼＋PIN 登入後取得）。
  * 各模組的讀寫邏輯沿用 server/legacy.js（原本 Api.gs 的函式），這裡只負責驗證與分派。
  */
-var WB_VERSION = '2.14.1';
+var WB_VERSION = '2.15.0';
 var WbClock = { now: function () { return Date.now(); } };
 
 function WbFail(code, message, extra) {
@@ -202,6 +202,49 @@ var WbApi = (function () {
     }, true);
   }
 
+  /**
+   * 晨報摘要用的列（每小時由 WbDigest 寫進「每日待辦摘要」試算表，給 Claude 的晨報唯讀查看）。
+   * 跟推播不同：不分時段、不限行數，財務那段不管有沒有分類待確認都列（財務那邊判斷要處理的都放）。
+   * 回傳 { today, rows: [[來源, 類別, 內容, 日期]], finance: { state, text } }。
+   */
+  function digestRows(nowMs) {
+    var today = ymdOf_(nowMs);
+    return withReadMemo_(function () {
+      var rows = [];
+      var tasks = getTasks_().filter(function (t) { return TASK_CLOSED_.indexOf(t['狀態'] || '') < 0 && t['到期日']; });
+      var taskName = function (t) { return (t['星標'] === true ? '★ ' : '') + t['任務名稱']; };
+      tasks.filter(function (t) { return t['到期日'] === today; })
+        .sort(function (a, b) { return (b['星標'] === true) - (a['星標'] === true); })
+        .forEach(function (t) { rows.push(['工作台', '任務：今天到期', taskName(t), t['到期日']]); });
+      tasks.filter(function (t) { return t['到期日'] < today; })
+        .sort(function (a, b) { return a['到期日'] < b['到期日'] ? -1 : 1; })
+        .forEach(function (t) { rows.push(['工作台', '任務：逾期', taskName(t), t['到期日']]); });
+      var soon = addDaysYmd_(today, 3);
+      getSubscriptions_().filter(function (x) { return x['取消訂閱'] !== true && x['下次付款日'] && x['下次付款日'] >= today && x['下次付款日'] <= soon; })
+        .sort(function (a, b) { return a['下次付款日'] < b['下次付款日'] ? -1 : 1; })
+        .forEach(function (x) { rows.push(['工作台', '訂閱：3 天內付款', x['產品'], x['下次付款日']]); });
+      var habits = getHabits_().filter(function (h) { return h['狀態'] !== '封存' && h['今日應做'] && !h['今日已完成']; });
+      ['早上', '中午', '晚上', '不限'].forEach(function (time) {
+        var list = habits.filter(function (h) { return (h['時段'] || '不限') === time; });
+        if (list.length) rows.push(['工作台', '習慣：今天還沒打卡（' + time + '）', list.length + ' 個：' + names_(list, '習慣名稱', 10), today]);
+      });
+      var finance;
+      var f = null;
+      try { f = WbFinance.summary(nowMs, false); } catch (e) { f = { configured: true, ok: false, error: String(e && e.message || e).slice(0, 120) }; }
+      if (!f || !f.configured) finance = { state: 'off', text: '沒有設定財務連結' };
+      else if (!f.ok) finance = { state: 'error', text: '讀不到：' + (f.error || '原因不明') };
+      else {
+        finance = { state: 'ok', text: '成功（' + (f.count || 0) + ' 項）' };
+        (f.lines || []).forEach(function (l) {
+          var line = String(l);
+          rows.push(['財務', /^⚠/.test(line) ? '財務：注意' : '財務', line.replace(/^[•⚠]\s*/, ''), '']);
+        });
+        if (f.more) rows.push(['財務', '財務', '…還有 ' + f.more + ' 項（請到財務網站看）', '']);
+      }
+      return { today: today, rows: rows, finance: finance };
+    }, true);
+  }
+
   // ---------- 財務系統連結（唯讀） ----------
   /** 總覽的「財務待辦」卡：p.refresh=true 不看快取。沒設定連結回 { configured:false }；前端只在 categoryChecks > 0（財務有分類待確認）時顯示這張卡 */
   H.finance_todo = { fn: function (p, env) { return WbFinance.summary(env.now, !!(p && p.refresh)); } };
@@ -271,5 +314,5 @@ var WbApi = (function () {
     }
   }
 
-  return { handle: handle, actions: Object.keys(H), pushSummary: pushSummary };
+  return { handle: handle, actions: Object.keys(H), pushSummary: pushSummary, digestRows: digestRows };
 })();

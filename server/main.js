@@ -38,6 +38,7 @@ function onOpen() {
     .addItem('推播通知：安裝排程／授權', 'menuPushSetup')
     .addItem('Google 日曆：授權／檢查', 'menuCalendarSetup')
     .addItem('財務系統連結：設定／測試', 'menuFinanceLink')
+    .addItem('晨報摘要：立即更新', 'menuDigestNow')
     .addToUi();
 }
 
@@ -85,10 +86,22 @@ function financeTestText_() {
   return '連線成功。財務系統現在要處理 ' + r.count + ' 件' + (r.lines.length ? '：\n' + r.lines.slice(0, 6).join('\n') : '。') + '\n\n打開工作台的總覽就會看到這張卡。';
 }
 
-/** 每小時排程：到了各支手機各時段設定的時間，有事就推播通知（詳見 WbPush） */
+/** 每小時排程：到了各支手機各時段設定的時間，有事就推播通知（詳見 WbPush）；順便更新晨報摘要試算表（詳見 WbDigest） */
 function pushJob() {
-  try { WbPush.runHourly(WbClock.now()); } catch (e) { try { Logger.log('推播排程失敗：' + (e && e.stack ? e.stack : e)); } catch (x) { /* ignore */ } }
+  var now = WbClock.now();
+  try { WbPush.runHourly(now); } catch (e) { try { Logger.log('推播排程失敗：' + (e && e.stack ? e.stack : e)); } catch (x) { /* ignore */ } }
+  WbDigest.runHourly(now);
 }
+
+/** 晨報摘要：立刻寫一次「每日待辦摘要」試算表（Apps Script 編輯器直接執行也可以，結果寫在執行記錄） */
+function digestNow() {
+  var r = WbDigest.runHourly(WbClock.now());
+  var msg = r && r.ok ? '已更新晨報摘要：' + r.rows + ' 列' + (r.finance === 'ok' ? '（含財務）' : r.finance === 'off' ? '（沒有設定財務連結）' : '（財務讀不到）')
+    : r && r.skipped ? '晨報摘要已停用（指令碼屬性 DIGEST_SHEET_ID 是 off）' : '晨報摘要更新失敗：' + (r && r.error);
+  Logger.log(msg);
+  return msg;
+}
+function menuDigestNow() { wbAlert_('晨報摘要', digestNow()); }
 
 /**
  * 推播通知第一次使用：從選單執行一次，讓 Google 跳出授權（推播要連外部網址、裝排程）；順便確認每小時排程已安裝。

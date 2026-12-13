@@ -223,7 +223,7 @@ var WbLogic = (function () {
  * 除了 ping / login，其他操作都要有效的工作階段碼（裝置授權碼＋PIN 登入後取得）。
  * 各模組的讀寫邏輯沿用 server/legacy.js（原本 Api.gs 的函式），這裡只負責驗證與分派。
  */
-var WB_VERSION = '2.14.1';
+var WB_VERSION = '2.15.0';
 var WbClock = { now: function () { return Date.now(); } };
 
 function WbFail(code, message, extra) {
@@ -421,6 +421,49 @@ var WbApi = (function () {
     }, true);
   }
 
+  /**
+   * 晨報摘要用的列（每小時由 WbDigest 寫進「每日待辦摘要」試算表，給 Claude 的晨報唯讀查看）。
+   * 跟推播不同：不分時段、不限行數，財務那段不管有沒有分類待確認都列（財務那邊判斷要處理的都放）。
+   * 回傳 { today, rows: [[來源, 類別, 內容, 日期]], finance: { state, text } }。
+   */
+  function digestRows(nowMs) {
+    var today = ymdOf_(nowMs);
+    return withReadMemo_(function () {
+      var rows = [];
+      var tasks = getTasks_().filter(function (t) { return TASK_CLOSED_.indexOf(t['狀態'] || '') < 0 && t['到期日']; });
+      var taskName = function (t) { return (t['星標'] === true ? '★ ' : '') + t['任務名稱']; };
+      tasks.filter(function (t) { return t['到期日'] === today; })
+        .sort(function (a, b) { return (b['星標'] === true) - (a['星標'] === true); })
+        .forEach(function (t) { rows.push(['工作台', '任務：今天到期', taskName(t), t['到期日']]); });
+      tasks.filter(function (t) { return t['到期日'] < today; })
+        .sort(function (a, b) { return a['到期日'] < b['到期日'] ? -1 : 1; })
+        .forEach(function (t) { rows.push(['工作台', '任務：逾期', taskName(t), t['到期日']]); });
+      var soon = addDaysYmd_(today, 3);
+      getSubscriptions_().filter(function (x) { return x['取消訂閱'] !== true && x['下次付款日'] && x['下次付款日'] >= today && x['下次付款日'] <= soon; })
+        .sort(function (a, b) { return a['下次付款日'] < b['下次付款日'] ? -1 : 1; })
+        .forEach(function (x) { rows.push(['工作台', '訂閱：3 天內付款', x['產品'], x['下次付款日']]); });
+      var habits = getHabits_().filter(function (h) { return h['狀態'] !== '封存' && h['今日應做'] && !h['今日已完成']; });
+      ['早上', '中午', '晚上', '不限'].forEach(function (time) {
+        var list = habits.filter(function (h) { return (h['時段'] || '不限') === time; });
+        if (list.length) rows.push(['工作台', '習慣：今天還沒打卡（' + time + '）', list.length + ' 個：' + names_(list, '習慣名稱', 10), today]);
+      });
+      var finance;
+      var f = null;
+      try { f = WbFinance.summary(nowMs, false); } catch (e) { f = { configured: true, ok: false, error: String(e && e.message || e).slice(0, 120) }; }
+      if (!f || !f.configured) finance = { state: 'off', text: '沒有設定財務連結' };
+      else if (!f.ok) finance = { state: 'error', text: '讀不到：' + (f.error || '原因不明') };
+      else {
+        finance = { state: 'ok', text: '成功（' + (f.count || 0) + ' 項）' };
+        (f.lines || []).forEach(function (l) {
+          var line = String(l);
+          rows.push(['財務', /^⚠/.test(line) ? '財務：注意' : '財務', line.replace(/^[•⚠]\s*/, ''), '']);
+        });
+        if (f.more) rows.push(['財務', '財務', '…還有 ' + f.more + ' 項（請到財務網站看）', '']);
+      }
+      return { today: today, rows: rows, finance: finance };
+    }, true);
+  }
+
   // ---------- 財務系統連結（唯讀） ----------
   /** 總覽的「財務待辦」卡：p.refresh=true 不看快取。沒設定連結回 { configured:false }；前端只在 categoryChecks > 0（財務有分類待確認）時顯示這張卡 */
   H.finance_todo = { fn: function (p, env) { return WbFinance.summary(env.now, !!(p && p.refresh)); } };
@@ -490,7 +533,7 @@ var WbApi = (function () {
     }
   }
 
-  return { handle: handle, actions: Object.keys(H), pushSummary: pushSummary };
+  return { handle: handle, actions: Object.keys(H), pushSummary: pushSummary, digestRows: digestRows };
 })();
 
 // ==================== server/auth.js ====================
@@ -1179,6 +1222,82 @@ var WbFinance = (function () {
 
   return { summary: summary, fetchNow: fetchNow, setConfig: setConfig, config: config, configured: configured, clearCache: clearCache, validUrl: validUrl,
     URL_PROP: URL_PROP, KEY_PROP: KEY_PROP, DEFAULT_SITE: DEFAULT_SITE };
+})();
+
+// ==================== server/digest.js ====================
+/**
+ * 晨報摘要（唯讀給 Claude 看）：每小時把「今天要處理的事」寫進一份獨立的「每日待辦摘要」試算表。
+ *  - 那份試算表是 Claude 透過 Google 雲端硬碟連接器建在你雲端硬碟裡的（只有你的帳號看得到），
+ *    Claude 的晨報只讀那份，讀不到工作台和財務的正本，也不需要財務金鑰。
+ *  - 內容：工作台今天到期／逾期的任務、3 天內要付款的訂閱、今天還沒打卡的習慣，加上財務系統「現在要處理」的各行。
+ *  - 每次整份覆寫第一個分頁：第 1～4 列是更新時間、今天、財務讀取狀態、說明；第 5 列表頭；第 6 列起每列一件事。
+ *  - 試算表 ID 可用指令碼屬性 DIGEST_SHEET_ID 換掉；設成 off＝停用（不寫）。
+ *  - 寫入失敗只記在執行記錄，不影響推播。
+ */
+var WbDigest = (function () {
+  var ID_PROP = 'DIGEST_SHEET_ID';
+  var DEFAULT_ID = '11-09Zd_7NHUhPjyeqGynKGX0muhz37ylMdViIW5_kSw';
+  var COLS = 4;
+  var MAX_ROWS = 300;
+
+  function sheetId() {
+    var v = PropertiesService.getScriptProperties().getProperty(ID_PROP);
+    v = v === null || v === undefined ? DEFAULT_ID : String(v).trim();
+    if (!v || v.toLowerCase() === 'off') return '';
+    return v;
+  }
+
+  /** 一律當文字寫（開頭加單引號）：避免任務名稱以 = 開頭被當成公式、日期被轉成日期格式 */
+  function text(v) {
+    var s = String(v === null || v === undefined ? '' : v).replace(/[\u0000-\u001f]/g, ' ').slice(0, 300);
+    return s ? "'" + s : '';
+  }
+
+  function stamp(nowMs) { return Utilities.formatDate(new Date(nowMs), 'Asia/Taipei', 'yyyy-MM-dd HH:mm'); }
+
+  /** 寫一次；回傳 { ok, rows } 或 { ok:false, skipped|error } */
+  function write(nowMs) {
+    var id = sheetId();
+    if (!id) return { ok: false, skipped: true };
+    var d = WbApi.digestRows(nowMs);
+    var head = [
+      ['更新時間', stamp(nowMs), '', ''],
+      ['今天', d.today, '', ''],
+      ['財務讀取', d.finance.text, '', ''],
+      ['說明', '這份由個人工作台每小時自動覆寫，只放待辦摘要，請不要手動編輯。', '', ''],
+      ['來源', '類別', '內容', '日期'],
+    ];
+    var body = d.rows.slice(0, MAX_ROWS);
+    if (d.rows.length > MAX_ROWS) body.push(['工作台', '說明', '…還有 ' + (d.rows.length - MAX_ROWS) + ' 項沒列出', '']);
+    if (!body.length) body.push(['工作台', '說明', '今天沒有要處理的事', '']);
+    var all = head.concat(body).map(function (r) { var out = []; for (var j = 0; j < COLS; j++) out.push(text(r[j])); return out; });
+    var sh;
+    try { sh = SpreadsheetApp.openById(id).getSheets()[0]; }
+    catch (e) { return { ok: false, error: '打不開晨報摘要試算表：' + String(e && e.message || e).slice(0, 120) }; }
+    var old = sh.getLastRow();
+    if (sh.getMaxRows && sh.getMaxRows() < all.length) sh.insertRowsAfter(sh.getMaxRows(), all.length - sh.getMaxRows());
+    sh.getRange(1, 1, all.length, COLS).setValues(all);
+    if (old > all.length) {
+      var blank = [];
+      for (var i = 0; i < old - all.length; i++) blank.push(['', '', '', '']);
+      sh.getRange(all.length + 1, 1, blank.length, COLS).setValues(blank);
+    }
+    return { ok: true, rows: body.length, finance: d.finance.state };
+  }
+
+  /** 排程用：不丟錯，失敗記在執行記錄 */
+  function runHourly(nowMs) {
+    try {
+      var r = write(nowMs);
+      if (r && r.error) { try { Logger.log('晨報摘要寫入失敗：' + r.error); } catch (x) { /* ignore */ } }
+      return r;
+    } catch (e) {
+      try { Logger.log('晨報摘要寫入失敗：' + (e && e.stack ? e.stack : e)); } catch (x) { /* ignore */ }
+      return { ok: false, error: String(e && e.message || e) };
+    }
+  }
+
+  return { write: write, runHourly: runHourly, sheetId: sheetId, ID_PROP: ID_PROP, DEFAULT_ID: DEFAULT_ID };
 })();
 
 // ==================== server/legacy.js ====================
@@ -3367,6 +3486,7 @@ function onOpen() {
     .addItem('推播通知：安裝排程／授權', 'menuPushSetup')
     .addItem('Google 日曆：授權／檢查', 'menuCalendarSetup')
     .addItem('財務系統連結：設定／測試', 'menuFinanceLink')
+    .addItem('晨報摘要：立即更新', 'menuDigestNow')
     .addToUi();
 }
 
@@ -3414,10 +3534,22 @@ function financeTestText_() {
   return '連線成功。財務系統現在要處理 ' + r.count + ' 件' + (r.lines.length ? '：\n' + r.lines.slice(0, 6).join('\n') : '。') + '\n\n打開工作台的總覽就會看到這張卡。';
 }
 
-/** 每小時排程：到了各支手機各時段設定的時間，有事就推播通知（詳見 WbPush） */
+/** 每小時排程：到了各支手機各時段設定的時間，有事就推播通知（詳見 WbPush）；順便更新晨報摘要試算表（詳見 WbDigest） */
 function pushJob() {
-  try { WbPush.runHourly(WbClock.now()); } catch (e) { try { Logger.log('推播排程失敗：' + (e && e.stack ? e.stack : e)); } catch (x) { /* ignore */ } }
+  var now = WbClock.now();
+  try { WbPush.runHourly(now); } catch (e) { try { Logger.log('推播排程失敗：' + (e && e.stack ? e.stack : e)); } catch (x) { /* ignore */ } }
+  WbDigest.runHourly(now);
 }
+
+/** 晨報摘要：立刻寫一次「每日待辦摘要」試算表（Apps Script 編輯器直接執行也可以，結果寫在執行記錄） */
+function digestNow() {
+  var r = WbDigest.runHourly(WbClock.now());
+  var msg = r && r.ok ? '已更新晨報摘要：' + r.rows + ' 列' + (r.finance === 'ok' ? '（含財務）' : r.finance === 'off' ? '（沒有設定財務連結）' : '（財務讀不到）')
+    : r && r.skipped ? '晨報摘要已停用（指令碼屬性 DIGEST_SHEET_ID 是 off）' : '晨報摘要更新失敗：' + (r && r.error);
+  Logger.log(msg);
+  return msg;
+}
+function menuDigestNow() { wbAlert_('晨報摘要', digestNow()); }
 
 /**
  * 推播通知第一次使用：從選單執行一次，讓 Google 跳出授權（推播要連外部網址、裝排程）；順便確認每小時排程已安裝。
