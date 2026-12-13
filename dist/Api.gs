@@ -223,7 +223,7 @@ var WbLogic = (function () {
  * 除了 ping / login，其他操作都要有效的工作階段碼（裝置授權碼＋PIN 登入後取得）。
  * 各模組的讀寫邏輯沿用 server/legacy.js（原本 Api.gs 的函式），這裡只負責驗證與分派。
  */
-var WB_VERSION = '2.15.0';
+var WB_VERSION = '2.16.0';
 var WbClock = { now: function () { return Date.now(); } };
 
 function WbFail(code, message, extra) {
@@ -251,6 +251,8 @@ var WbApi = (function () {
     options: getOptions_, option_usage: getOptionUsage_,
     all: getAllData_,
     course_bundle: getCourseBundle_, sub_bundle: getSubBundle_, task_bundle: getTaskBundle_,
+    // 訂閱頁的「重新讀取」：不看財務訂閱清單的快取（剛在財務改完訂閱時用）
+    sub_bundle_refresh: function () { if (typeof WbFinance !== 'undefined') WbFinance.clearSubsCache(); return getSubBundle_(); },
     project_bundle: getProjectBundle_, project_task_bundle: getProjectTaskBundle_,
     habit_bundle: getHabitBundle_, diary_bundle: getDiaryBundle_,
     // 分類管理頁：選項＋使用次數＋系統索引（改名/新增/刪除選項後只重抓這些，不必整包 all）
@@ -1123,7 +1125,8 @@ var WbPush = (function () {
 
 // ==================== server/finance.js ====================
 /**
- * 財務系統連結：總覽的「財務待辦」卡、早上推播的財務那一行（兩個都只在財務有「分類待確認」時才出現）。
+ * 財務系統連結：總覽的「財務待辦」卡、早上推播的財務那一行（兩個都只在財務有「分類待確認」時才出現），
+ * 以及訂閱清單（2.16.0 起訂閱的正本在財務的「定期」，工作台的訂閱頁、付款提醒都改讀財務；沒設定連結才用自己的訂閱表）。
  *  - 只讀不寫：向財務系統後端的 workbenchTodo 拿「現在要處理」的摘要（跟財務推播同一套判斷），財務那邊才是正本；
  *    在財務那邊處理完，下一次讀就不見了，工作台不存任何財務資料。
  *  - 連線設定存在 Script Properties（不進試算表、不進 GitHub）：FINANCE_URL＝財務後端網址（…/exec），
@@ -1160,7 +1163,7 @@ var WbFinance = (function () {
     clearCache();
     return { cleared: false };
   }
-  function clearCache() { var c = cache(); if (c) { try { c.remove(CACHE_KEY); } catch (e) { /* ignore */ } } }
+  function clearCache() { var c = cache(); if (c) { try { c.remove(CACHE_KEY); c.remove('FIN_SUBS_V1'); } catch (e) { /* ignore */ } } }
 
   function clean(s) { return String(s === null || s === undefined ? '' : s).replace(/[\u0000-\u001f]/g, ' ').slice(0, 200); }
 
@@ -1220,7 +1223,75 @@ var WbFinance = (function () {
     return r;
   }
 
-  return { summary: summary, fetchNow: fetchNow, setConfig: setConfig, config: config, configured: configured, clearCache: clearCache, validUrl: validUrl,
+  // ---------------- 訂閱清單（訂閱的正本在財務的「定期」） ----------------
+  var SUBS_CACHE_KEY = 'FIN_SUBS_V1';
+
+  function num(v) { var n = Number(v); return isFinite(n) ? n : null; }
+  function ymd(v) { v = clean(v).slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''; }
+
+  /** 真的連一次財務後端拿訂閱清單；回傳 { ok, items, untemplated, today, base } 或 { ok:false, error } */
+  function fetchSubsNow() {
+    var c = config();
+    var res;
+    try {
+      res = UrlFetchApp.fetch(c.url, {
+        method: 'post', contentType: 'text/plain;charset=utf-8', followRedirects: true, muteHttpExceptions: true,
+        payload: JSON.stringify({ action: 'workbenchSubscriptions', params: { key: c.key } }),
+      });
+    } catch (e) {
+      return { ok: false, error: '連不到財務系統：' + clean(e && e.message || e).slice(0, 120) };
+    }
+    var code = res.getResponseCode();
+    var body;
+    try { body = JSON.parse(res.getContentText()); } catch (e) { return { ok: false, error: '財務系統回應看不懂（' + code + '）' }; }
+    if (!body || body.ok !== true || !body.data) {
+      var err = body && body.error ? body.error : {};
+      if (err.code === 'AUTH_FAILED') return { ok: false, error: '金鑰不對或已停用，請在財務試算表重新產生金鑰，再到這裡的選單更新' };
+      if (err.code === 'BAD_ACTION') return { ok: false, error: '財務系統還沒有更新到支援訂閱清單的版本', oldFinance: true };
+      return { ok: false, error: '財務系統回應錯誤：' + clean(err.message || code) };
+    }
+    var d = body.data;
+    var items = (Array.isArray(d.items) ? d.items : []).slice(0, 300).map(function (x) {
+      x = x || {};
+      return {
+        id: clean(x.id).slice(0, 20), name: clean(x.name).slice(0, 80), amount: num(x.amount), symbol: clean(x.symbol).slice(0, 10) || 'TWD',
+        freq: clean(x.freq).slice(0, 20), mode: clean(x.mode).slice(0, 20), category: clean(x.category).slice(0, 60), account: clean(x.account).slice(0, 60),
+        startDate: ymd(x.startDate), endDate: ymd(x.endDate), canceled: x.canceled === true,
+        nextDate: ymd(x.nextDate), nextAmount: num(x.nextAmount), nextSymbol: clean(x.nextSymbol).slice(0, 10), pending: x.pending === true,
+        monthlyBase: num(x.monthlyBase), paidBase: num(x.paidBase), paidCount: Math.max(0, Math.floor(num(x.paidCount) || 0)), lastPaid: ymd(x.lastPaid),
+        note: clean(x.note),
+      };
+    }).filter(function (x) { return x.id && x.name; });
+    var untemplated = (Array.isArray(d.untemplated) ? d.untemplated : []).slice(0, 50).map(function (x) {
+      x = x || {};
+      return { name: clean(x.name).slice(0, 60), category: clean(x.category).slice(0, 60), count: Math.max(0, Math.floor(num(x.count) || 0)), lastDate: ymd(x.lastDate), amount: num(x.amount), symbol: clean(x.symbol).slice(0, 10) || 'TWD' };
+    }).filter(function (x) { return x.name; });
+    return { ok: true, items: items, untemplated: untemplated, today: ymd(d.today), base: clean(d.base).slice(0, 10) || 'TWD' };
+  }
+
+  /**
+   * 訂閱清單：沒設定財務連結就回 { configured:false }（工作台照舊用自己的訂閱表）；有設定就回快取或重讀一次。
+   * 快取 10 分鐘（讀失敗 2 分鐘），跟待辦摘要一樣。
+   */
+  function subscriptions(nowMs, refresh) {
+    var c = config();
+    if (!c.url || !c.key) return { configured: false };
+    var ch = cache();
+    if (!refresh && ch) {
+      var hit = null;
+      try { hit = ch.get(SUBS_CACHE_KEY); } catch (e) { hit = null; }
+      if (hit) { try { var o = JSON.parse(hit); o.cached = true; return o; } catch (e) { /* 壞掉就重讀 */ } }
+    }
+    var r = fetchSubsNow();
+    r.configured = true;
+    r.site = c.site;
+    r.fetchedAt = nowMs;
+    if (ch) { try { ch.put(SUBS_CACHE_KEY, JSON.stringify(r), r.ok ? OK_TTL_SEC : ERR_TTL_SEC); } catch (e) { /* 太大放不進快取就算了 */ } }
+    return r;
+  }
+  function clearSubsCache() { var c = cache(); if (c) { try { c.remove(SUBS_CACHE_KEY); } catch (e) { /* ignore */ } } }
+
+  return { summary: summary, fetchNow: fetchNow, subscriptions: subscriptions, fetchSubsNow: fetchSubsNow, clearSubsCache: clearSubsCache, setConfig: setConfig, config: config, configured: configured, clearCache: clearCache, validUrl: validUrl,
     URL_PROP: URL_PROP, KEY_PROP: KEY_PROP, DEFAULT_SITE: DEFAULT_SITE };
 })();
 
@@ -1625,8 +1696,70 @@ function getCourseStats_() {
 
 // ---------------- 訂閱服務 ----------------
 
+// 2026-12-13（2.16.0）：訂閱的正本改在財務系統的「定期」（分類有「訂閱」的支出定期）。
+// 有設定財務連結而且讀得到 → 訂閱頁、總覽、付款提醒、每日待辦摘要都用財務那份（工作台唯讀）；
+// 沒設定或讀不到 → 照舊用這邊的「訂閱服務」表（讀不到時前端會顯示原因）。
+// 這邊的「訂閱服務」表保留當舊紀錄，訂閱頁會比對哪些還沒搬到財務。
 function getSubscriptions_() { return wbMemo_("subscriptions", getSubscriptionsUncached_); }
 function getSubscriptionsUncached_() {
+  var fin = wbFinanceSubs_();
+  if (fin.configured && fin.ok) {
+    var today = formatYmd_(new Date(WbClock.now()));
+    return fin.items.map(function (x) { return wbSubFromFinance_(x, today); });
+  }
+  return wbSheetSubscriptions_();
+}
+function wbFinanceSubs_() {
+  return wbMemo_("financeSubs", function () {
+    if (typeof WbFinance === "undefined" || !WbFinance.configured()) return { configured: false };
+    try { return WbFinance.subscriptions(WbClock.now(), false); } catch (e) { return { configured: true, ok: false, error: "讀取財務訂閱失敗：" + String(e && e.message || e).slice(0, 120) }; }
+  });
+}
+function wbDaysBetweenYmd_(a, b) {
+  var pa = wbParseYmd_(a), pb = wbParseYmd_(b);
+  if (!pa || !pb) return null;
+  return Math.round((Date.UTC(pb.getFullYear(), pb.getMonth(), pb.getDate()) - Date.UTC(pa.getFullYear(), pa.getMonth(), pa.getDate())) / 86400000);
+}
+// 財務的一筆訂閱 → 工作台訂閱頁原本的欄位（總覽、推播、每日摘要都沿用同一套欄位名稱）
+function wbSubFromFinance_(x, today) {
+  var monthly = x.monthlyBase === null || x.monthlyBase === undefined ? "" : x.monthlyBase;
+  var until = x.canceled ? (x.endDate && x.endDate < today ? x.endDate : x.lastPaid || today) : today;
+  var days = x.startDate && x.startDate <= today ? wbDaysBetweenYmd_(x.startDate, until) : null;
+  var diff = x.nextDate ? wbDaysBetweenYmd_(today, x.nextDate) : null;
+  var cat = String(x.category || "");
+  return {
+    "訂閱ID": "FIN-" + x.id, "財務定期ID": x.id, "來源": "財務",
+    "產品": x.name, "訂閱費": x.amount, "幣別": x.symbol, "訂閱週期": x.freq, "訂閱開始日": x.startDate,
+    "取消訂閱": x.canceled === true, "取消訂閱日": x.canceled ? x.endDate : "",
+    "扣款帳戶": x.account, "財務分類": cat, "分類標籤": cat ? [cat.split(">").pop()] : [], "執行方式": x.mode, "備註": x.note,
+    "每月金額": monthly, "下次付款日": x.canceled ? "" : x.nextDate, "下次金額": x.nextAmount, "下次幣別": x.nextSymbol, "待確認": x.pending === true,
+    "上次付款日": x.lastPaid, "即將付款": !x.canceled && diff !== null && diff >= 0 && diff <= 14,
+    "累積訂閱日": days === null || days < 0 ? "" : days,
+    "總計花費": x.paidBase === null || x.paidBase === undefined ? "" : x.paidBase, "已付次數": x.paidCount,
+    "訂閱費負擔提示": monthly !== "" && Number(monthly) > 500 ? "⚠️ 較高" : ""
+  };
+}
+// 比對用：名稱去掉空白、標點、大小寫後，其中一邊包含另一邊就算同一個訂閱
+function wbSubNameKey_(s) { return String(s || "").toLowerCase().replace(/[\s\-_.·・,，、()（）\[\]【】+＋:：/]/g, ""); }
+function wbSubNameMatch_(a, b) {
+  var ka = wbSubNameKey_(a), kb = wbSubNameKey_(b);
+  if (!ka || !kb) return false;
+  return ka === kb || (Math.min(ka.length, kb.length) >= 2 && (ka.indexOf(kb) >= 0 || kb.indexOf(ka) >= 0));
+}
+// 訂閱頁的「兩邊比對」：工作台舊表裡還在用、但財務找不到同名訂閱的；財務有訂閱類支出、但沒設定期的
+function wbSubscriptionCompare_(fin) {
+  var sheet = wbSheetSubscriptions_();
+  var finItems = fin.items || [];
+  var notInFinance = sheet.filter(function (s) {
+    if (s["取消訂閱"] === true) return false;
+    return !finItems.some(function (f) { return wbSubNameMatch_(s["產品"], f.name); });
+  }).map(function (s) { return { name: s["產品"], fee: s["訂閱費"], cycle: s["訂閱週期"], next: s["下次付款日"], url: s["付款URL"] || "", importance: s["重要性"] || "", tags: s["分類標籤"] || [], memo: s["備註"] || "" }; });
+  var matched = sheet.filter(function (s) { return s["取消訂閱"] !== true; }).length - notInFinance.length;
+  return { sheetActive: sheet.filter(function (s) { return s["取消訂閱"] !== true; }).length, sheetCanceled: sheet.filter(function (s) { return s["取消訂閱"] === true; }).length,
+    matched: matched, notInFinance: notInFinance, untemplated: fin.untemplated || [] };
+}
+function wbSheetSubscriptions_() { return wbMemo_("subscriptionsSheet", wbSheetSubscriptionsUncached_); }
+function wbSheetSubscriptionsUncached_() {
   var subs = sheetToObjects_("訂閱服務");
   var tagMap = groupJunction_("訂閱標籤對照", "訂閱ID", "分類標籤");
   subs.forEach(function (s) {
@@ -1685,13 +1818,22 @@ function getSubscriptionStats_() {
   var upcomingPayments = active.filter(function (s) { return s["即將付款"] === true; });
   var costWarnings = active.filter(function (s) { return !!s["訂閱費負擔提示"]; });
 
+  var fin = wbFinanceSubs_();
+  var source = fin.configured && fin.ok ? "finance" : "sheet";
   return {
     activeCount: active.length,
     canceledCount: subs.length - active.length,
     totalMonthlySpend: round2_(totalMonthly),
     upcomingPayments: upcomingPayments,
     costWarnings: costWarnings,
-    monthlySpendByTag: byTag
+    monthlySpendByTag: byTag,
+    // 2.16.0：資料從哪來（finance＝財務定期，唯讀；sheet＝這邊的訂閱服務表）、讀不到財務的原因、財務網站、兩邊比對
+    source: source,
+    financeConfigured: !!fin.configured,
+    financeError: fin.configured && !fin.ok ? fin.error || "讀不到財務系統" : "",
+    financeSite: fin.site || "",
+    financeFetchedAt: fin.fetchedAt || 0,
+    compare: source === "finance" ? wbSubscriptionCompare_(fin) : null
   };
 }
 
@@ -3270,7 +3412,7 @@ function findSettingsColumn_(sheet, fieldName) {
 // 統計每個選項目前被幾筆課程／訂閱／任務資料用到，管理畫面顯示用
 function getOptionUsage_() {
   var courses = getCourses_();
-  var subs = getSubscriptions_();
+  var subs = wbSheetSubscriptions_(); // 選項管理看的是這邊訂閱表的選項（財務來的訂閱不用這些選項）
   var tasks = getTasks_();
   var projects = getProjects_();
   var habits = getHabits_();

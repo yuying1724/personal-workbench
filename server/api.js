@@ -4,7 +4,7 @@
  * 除了 ping / login，其他操作都要有效的工作階段碼（裝置授權碼＋PIN 登入後取得）。
  * 各模組的讀寫邏輯沿用 server/legacy.js（原本 Api.gs 的函式），這裡只負責驗證與分派。
  */
-var WB_VERSION = '2.15.0';
+var WB_VERSION = '2.16.0';
 var WbClock = { now: function () { return Date.now(); } };
 
 function WbFail(code, message, extra) {
@@ -32,6 +32,8 @@ var WbApi = (function () {
     options: getOptions_, option_usage: getOptionUsage_,
     all: getAllData_,
     course_bundle: getCourseBundle_, sub_bundle: getSubBundle_, task_bundle: getTaskBundle_,
+    // 訂閱頁的「重新讀取」：不看財務訂閱清單的快取（剛在財務改完訂閱時用）
+    sub_bundle_refresh: function () { if (typeof WbFinance !== 'undefined') WbFinance.clearSubsCache(); return getSubBundle_(); },
     project_bundle: getProjectBundle_, project_task_bundle: getProjectTaskBundle_,
     habit_bundle: getHabitBundle_, diary_bundle: getDiaryBundle_,
     // 分類管理頁：選項＋使用次數＋系統索引（改名/新增/刪除選項後只重抓這些，不必整包 all）

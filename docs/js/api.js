@@ -21,7 +21,7 @@ export function clearSession() { prefs.session = null; }
 // 讀取類的操作可以安全重試（再問一次而已）；「覆寫同一筆」或「upsert」的寫入重送結果也一樣，所以也可以重試。
 // 單純「新增一筆」的動作不重試：萬一第一次其實已經寫進去、只是回應沒送到，重試會多出一筆重複資料。
 const RETRYABLE = new Set([
-  'bootstrap', 'all', 'admin_bundle', 'course_bundle', 'sub_bundle', 'task_bundle', 'project_bundle', 'project_task_bundle', 'habit_bundle', 'diary_bundle',
+  'bootstrap', 'all', 'admin_bundle', 'course_bundle', 'sub_bundle', 'sub_bundle_refresh', 'task_bundle', 'project_bundle', 'project_task_bundle', 'habit_bundle', 'diary_bundle',
   'update_course', 'delete_course', 'update_subscription', 'delete_subscription', 'update_task', 'delete_task',
   'update_project', 'delete_project', 'update_habit', 'delete_habit', 'set_habit_log',
   'create_diary', 'update_diary', 'delete_diary', 'delete_option', 'update_system', 'set_task_status',

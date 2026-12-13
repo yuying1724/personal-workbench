@@ -1038,3 +1038,55 @@ test('總覽的財務待辦卡：沒設定財務連結就不顯示；財務有�
     assert.equal(await a.page.locator('[data-testid=home-finance]').isVisible(), false);
   });
 });
+
+test('訂閱頁改讀財務（2.16.0）：有財務連結時唯讀顯示財務的訂閱、點開是明細、+ 打開財務定期頁；兩邊比對列出還沒搬的；讀不到退回舊清單並說明原因', { skip }, async () => {
+  const FIN_URL = 'https://script.google.com/macros/s/AKfycbFAKEfinance123/exec';
+  const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  const subsData = {
+    today, base: 'TWD',
+    items: [{ id: 'R010', name: 'Netflix 標準方案', amount: 390, symbol: 'TWD', freq: '每月', mode: '自動入帳', category: '訂閱服務>影音', account: '丙銀信用卡', startDate: '2026-01-01', endDate: '', canceled: false,
+      nextDate: today, nextAmount: 390, nextSymbol: 'TWD', pending: false, monthlyBase: 390, paidBase: 4290, paidCount: 11, lastPaid: '2026-11-01', note: '' }],
+    untemplated: [{ name: '雲端相簿', category: '訂閱服務', count: 2, lastDate: today, amount: 65, symbol: 'TWD' }],
+  };
+  await withApp({}, async (a) => {
+    a.s.backend.ctx.WbFinance.setConfig(FIN_URL, 'b'.repeat(48));
+    a.s.backend.state.urlFetch.handler = (url, opts) => {
+      const req = JSON.parse(opts.payload);
+      if (req.action === 'workbenchSubscriptions') return { code: 200, body: { ok: true, data: subsData } };
+      return { code: 200, body: { ok: true, data: { count: 0, today, lines: [] } } };
+    };
+    await a.page.addInitScript(() => { window.open = (u) => { window.__opened = u; return null; }; });
+    await a.login();
+    await a.page.evaluate(() => { window.open = (u) => { window.__opened = u; return null; }; });
+    await a.go('subs');
+    await a.page.waitForSelector('[data-testid=subs-fin-note]');
+    const items = a.page.locator('.list .item');
+    assert.equal(await a.page.locator('button.item', { hasText: 'Netflix 標準方案' }).count(), 1);
+    assert.equal(await a.page.locator('button.item', { hasText: 'Claude Pro' }).count(), 0, '舊表的訂閱不再列在清單');
+    // 兩邊比對：demo 的 Claude Pro 還沒搬（Netflix 對上了）；雲端相簿有記帳沒定期
+    const cmp = a.page.locator('[data-testid=subs-compare]');
+    assert.match(await a.page.locator('[data-testid=subs-not-in-finance]').innerText(), /Claude Pro/);
+    assert.doesNotMatch(await a.page.locator('[data-testid=subs-not-in-finance]').innerText(), /Netflix/);
+    assert.match(await a.page.locator('[data-testid=subs-untemplated]').innerText(), /雲端相簿/);
+    assert.ok(await cmp.isVisible());
+    // 點開是唯讀明細
+    await a.page.locator('button.item', { hasText: 'Netflix 標準方案' }).click();
+    await a.page.waitForSelector('[data-testid=subs-fin-detail]');
+    assert.match(await a.page.locator('[data-testid=subs-fin-detail]').innerText(), /丙銀信用卡/);
+    assert.equal(await a.page.locator('[data-testid=subs-fin-detail] input').count(), 0, '沒有可以改的欄位');
+    await a.page.getByRole('button', { name: '關閉' }).click();
+    // + 打開財務的定期頁
+    await a.page.click('.fab');
+    assert.match(await a.page.evaluate(() => window.__opened), /finance-web\/#\/recurring$/);
+    assert.ok(await items.count() >= 1);
+  });
+  await withApp({}, async (a) => {
+    a.s.backend.ctx.WbFinance.setConfig(FIN_URL, 'b'.repeat(48));
+    a.s.backend.state.urlFetch.handler = () => ({ code: 200, body: { ok: false, error: { code: 'BAD_ACTION', message: '不支援的操作' } } });
+    await a.login();
+    await a.go('subs');
+    await a.page.waitForSelector('[data-testid=subs-fin-error]');
+    assert.match(await a.page.locator('[data-testid=subs-fin-error]').innerText(), /還沒有更新/);
+    assert.ok(await a.page.locator('button.item', { hasText: 'Claude Pro' }).count() > 0, '退回舊清單');
+  });
+});
