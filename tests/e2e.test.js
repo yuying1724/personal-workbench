@@ -390,21 +390,21 @@ test('推播通知：設定頁先選好時段再開啟（要求權限、向瀏�
     assert.equal(await page.locator('[data-testid=push-hour-evening]').inputValue(), '19');
     // 改時間／開關會立刻送後端
     await page.selectOption('[data-testid=push-hour-morning]', '7');
-    await page.waitForFunction(() => /早上改成 7 點/.test(document.querySelector('.toast')?.innerText || ''));
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /早上改成 7 點/.test(t.innerText)));
     await page.check('[data-testid=push-on-noon]');
-    await page.waitForFunction(() => /已開啟中午/.test(document.querySelector('.toast')?.innerText || ''));
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /已開啟中午/.test(t.innerText)));
     const s2 = be.call('push_info').data.subscriptions[0].slots;
     assert.equal(s2.morning.hour, 7); assert.equal(s2.noon.on, true);
     // 睡前改成跟晚上同一個時間：後端擋下、畫面退回
     await page.selectOption('[data-testid=push-hour-night]', '19');
-    await page.waitForFunction(() => /不能選同一個時間/.test(document.querySelector('.toast')?.innerText || ''));
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /不能選同一個時間/.test(t.innerText)));
     assert.equal(await page.locator('[data-testid=push-hour-night]').inputValue(), '22');
     assert.equal(be.call('push_info').data.subscriptions[0].slots.night.hour, 22);
     // 測試推播：後端真的對推播網址送出（模擬推播服務回 201）
     const sent = [];
     be.state.urlFetch.handler = (url, o) => { sent.push({ url, o }); return { code: 201, body: '' }; };
     await page.click('[data-testid=push-test]');
-    await page.waitForFunction(() => /已送出測試通知/.test(document.querySelector('.toast')?.innerText || ''));
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /已送出測試通知/.test(t.innerText)));
     assert.equal(sent.length, 1); assert.equal(sent[0].url, 'https://fcm.googleapis.com/fcm/send/e2e-sub-1');
     assert.match(sent[0].o.headers.Authorization, /^vapid t=/);
     // 裝置摘要碼被清掉（例如按過「清除快取並重新載入」）：再進設定頁會自動重新登記、換新的摘要碼，不用關掉再開
@@ -551,7 +551,7 @@ test('任務多選改到期日：選取模式（點列＝選取、全選逾期�
     await page.waitForSelector('.sheet', { state: 'detached' });
     await page.waitForFunction(() => !document.querySelector('[data-testid=task-select-bar]'));
     assert.equal(await page.locator('.fab').isVisible(), true, '改完離開選取模式');
-    await page.waitForFunction(() => /已更新 4 筆任務的到期日/.test(document.querySelector('.toast')?.innerText || ''));
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /已更新 4 筆任務的到期日/.test(t.innerText)));
     assert.equal(await page.locator('[data-group=overdue]').count(), 0, '畫面上沒有逾期的了');
     await page.waitForFunction(() => !document.querySelector('.sync-pill') || !document.querySelector('.sync-pill').offsetParent);
     let due = dueOf();
@@ -567,7 +567,7 @@ test('任務多選改到期日：選取模式（點列＝選取、全選逾期�
     assert.match(await page.locator('[data-testid=reschedule-preview]').innerText(), /1 筆原本沒有到期日，沒辦法順延/);
     await page.click('[data-testid=reschedule-ok]');
     await page.waitForSelector('.sheet', { state: 'detached' });
-    await page.waitForFunction(() => /已更新 1 筆/.test(document.querySelector('.toast')?.innerText || ''));
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /已更新 1 筆/.test(t.innerText)));
     await page.waitForTimeout(400);
     due = dueOf();
     assert.equal(due['未來的事'], day(8)); assert.equal(due['雜事'], '');
@@ -591,7 +591,10 @@ test('新增任務：分類預設「代辦清單」（選項裡有才帶）、�
     // 選項裡還沒有「代辦清單」：不預設任何分類
     await page.click('.fab'); await page.waitForSelector('.sheet');
     assert.deepEqual(await onChips(), []);
+    // 關表單時 App 會自己 history.back() 收掉上一頁標記；等它做完再重新整理，不然重新整理會被那次返回打斷（net::ERR_ABORTED）
+    await page.evaluate(() => { window.__popped = new Promise((r) => { window.addEventListener('popstate', r, { once: true }); setTimeout(r, 1500); }); });
     await page.click('.sheet [aria-label="關閉"]'); await page.waitForSelector('.sheet', { state: 'detached' });
+    await page.evaluate(() => window.__popped);
     // 加了「代辦清單」選項之後：新增時預設選起來
     assert.ok(be.call('add_option', { field: '任務分類', value: '代辦清單' }).ok);
     await page.reload(); await page.waitForSelector('.task-row');
