@@ -28,7 +28,7 @@ export const TABS = [
   { id: 'habits', label: '習慣', sys: '習慣', icon: 'fire', render: renderHabits, mobile: true },
   { id: 'diary', label: '日記', sys: '日記', icon: 'journal', render: renderDiary, moreLast: true, fab: () => openDiaryForm(todayStr(0)) },
   { id: 'projects', label: '專案', sys: '專案', icon: 'folder', render: renderProjects, fab: () => openProjectForm(null) },
-  { id: 'subs', label: '訂閱', sys: '訂閱服務', icon: 'cash', render: renderSubs, fab: () => openSubForm(null) },
+  { id: 'subs', label: '訂閱', sys: '訂閱服務', icon: 'cash', render: renderSubs, hidden: true, fab: () => openSubForm(null) },
   { id: 'courses', label: '課程', sys: '課程', icon: 'book', render: renderCourses, fab: () => openCourseForm(null) },
   { id: 'watch', label: '想看清單', sys: '想看清單', icon: 'film', render: renderWatch, mobile: true, fab: () => openWatchForm(null) },
   { id: 'admin', label: '分類管理', icon: 'tags', render: renderAdmin, group: '後台管理' },
@@ -75,7 +75,7 @@ function showShell() {
   const link = (t) => h('a', { href: '#/' + t.id, 'data-tab': t.id }, icon(t.icon), h('span', { 'data-tab-label': t.id }, tabLabel(t)));
   const side = [];
   let lastGroup = null;
-  TABS.filter((t) => !t.mobileOnly).forEach((t) => {
+  TABS.filter((t) => !t.mobileOnly && !t.hidden).forEach((t) => {
     if (t.group && t.group !== lastGroup) side.push(h('div', { class: 'nav-group' }, t.group));
     lastGroup = t.group || null;
     if (t.id === 'settings') side.push(h('div', { class: 'spacer' }));
@@ -90,7 +90,7 @@ function showShell() {
       side,
       h('button', { class: 'navlike', onclick: () => lock('已鎖定', { autoBio: false }) }, icon('lock'), '鎖定')),
     viewRoot,
-    h('nav', { class: 'tabbar', 'aria-label': '主選單' }, TABS.filter((t) => t.mobile || t.mobileOnly).map(link)),
+    h('nav', { class: 'tabbar', 'aria-label': '主選單' }, TABS.filter((t) => (t.mobile || t.mobileOnly) && !t.hidden).map(link)),
     fabBtn, syncPill);
   mount(app, shell);
   updateSyncPill();

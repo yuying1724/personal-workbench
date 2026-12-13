@@ -10,9 +10,10 @@ import { openDiaryForm } from './diary.js';
 import { projectSummary } from './projects.js';
 import { watchRow, watchStats } from './watch.js';
 import { financeSection } from './finance.js';
+import { financeUrl } from './subs.js';
 
-function sectionHead(title, ic, href) {
-  return h('a', { class: 'section-link', href }, icon(ic), h('span', { class: 'grow' }, title), icon('chevronRight'));
+function sectionHead(title, ic, href, external) {
+  return h('a', { class: 'section-link', href, target: external ? '_blank' : null, rel: external ? 'noopener' : null }, icon(ic), h('span', { class: 'grow' }, title), icon('chevronRight'));
 }
 
 export function renderHome(root) {
@@ -60,7 +61,9 @@ export function renderHome(root) {
       stats([['總專案數', ps.total], ['平均完成度', ps.avgPct, '%'], ['已完成', ps.doneCount, ` / ${ps.total}`], ['含逾期任務', ps.overdueTasks]])),
 
     h('section', { class: 'section' },
-      sectionHead(systemName('訂閱服務', '訂閱'), 'cash', '#/subs'),
+      ss.source === 'finance'
+        ? sectionHead(systemName('訂閱服務', '訂閱'), 'cash', financeUrl('#/recurring'), true)
+        : sectionHead(systemName('訂閱服務', '訂閱'), 'cash', '#/subs'),
       stats([['每月總支出', money(ss.totalMonthlySpend)], ['使用中', ss.activeCount ?? 0], ['即將付款', (ss.upcomingPayments || []).length], ['費用偏高提醒', (ss.costWarnings || []).length]])),
 
     h('section', { class: 'section' },

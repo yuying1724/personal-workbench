@@ -11,7 +11,7 @@ const SORTS = [['下次付款日', '下次付款日'], ['每月金額', '每月�
 // 2.16.0：訂閱的正本在財務系統的「定期」。有財務連結時這頁唯讀（source === 'finance'），新增／修改／取消都到財務做。
 const FIN_DEFAULT_SITE = 'https://yuying1724.github.io/finance-web/';
 const fromFinance = () => (state.data.subscriptionStats || {}).source === 'finance';
-function financeUrl(hash) {
+export function financeUrl(hash) {
   const base = safeUrl((state.data.subscriptionStats || {}).financeSite || '') || FIN_DEFAULT_SITE;
   return base.replace(/#.*$/, '').replace(/\/?$/, '/') + (hash || '#/recurring');
 }

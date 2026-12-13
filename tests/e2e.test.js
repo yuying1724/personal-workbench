@@ -1090,3 +1090,33 @@ test('訂閱頁改讀財務（2.16.0）：有財務連結時唯讀顯示財務�
     assert.ok(await a.page.locator('button.item', { hasText: 'Claude Pro' }).count() > 0, '退回舊清單');
   });
 });
+
+test('訂閱頁拿掉選單（2.16.1）：側邊選單和「更多」都沒有訂閱；有財務連結時總覽的訂閱標題開財務定期頁（新分頁）；#/subs 還打得開', { skip }, async () => {
+  const FIN_URL = 'https://script.google.com/macros/s/AKfycbFAKEfinance123/exec';
+  const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  await withApp({}, async (a) => {
+    a.s.backend.ctx.WbFinance.setConfig(FIN_URL, 'b'.repeat(48));
+    a.s.backend.state.urlFetch.handler = (url, opts) => {
+      const req = JSON.parse(opts.payload);
+      if (req.action === 'workbenchSubscriptions') return { code: 200, body: { ok: true, data: { today, base: 'TWD', items: [], untemplated: [] } } };
+      return { code: 200, body: { ok: true, data: { count: 0, today, lines: [] } } };
+    };
+    await a.login();
+    assert.equal(await a.page.locator('[data-tab=subs]').count(), 0, '側邊選單和底部分頁列都沒有訂閱');
+    // 總覽的訂閱標題：連到財務的定期頁、開新分頁
+    const head = a.page.locator('a.section-link[href*="recurring"]');
+    assert.equal(await head.count(), 1);
+    assert.match(await head.getAttribute('href'), /finance-web\/#\/recurring$/);
+    assert.equal(await head.getAttribute('target'), '_blank');
+    assert.equal(await head.getAttribute('rel'), 'noopener');
+    assert.equal(await a.page.locator('a.section-link[href="#/subs"]').count(), 0);
+    // 更多頁沒有訂閱
+    await a.go('more');
+    await a.page.waitForSelector('.page-head h1:has-text("更多")');
+    assert.ok(await a.page.locator('a.item[href="#/projects"]').count() > 0, '更多頁有畫出來');
+    assert.equal(await a.page.locator('[href="#/subs"]').count(), 0, '更多頁沒有訂閱');
+    // 網址直接打還是開得了
+    await a.go('subs');
+    await a.page.waitForSelector('[data-testid=subs-fin-note]');
+  });
+});
