@@ -136,7 +136,9 @@ test('task_calendars：列出自己的日曆（預設日曆排第一個），記
   const { b, ok } = setup();
   const r = ok(b.call('task_calendars'));
   assert.equal(r.defaultId, DEFAULT_CAL);
-  assert.deepEqual(r.calendars.map((c) => c.name), ['owner@example.com', 'Personal', '家庭']);
+  // 預設日曆排第一個；其餘依名稱排序，排序會跟著電腦語系，所以這裡不檢查其餘的先後
+  assert.equal(r.calendars[0].name, 'owner@example.com');
+  assert.deepEqual(r.calendars.slice(1).map((c) => c.name).sort(), ['Personal', '家庭'].sort());
   assert.equal(r.calendars[0].primary, true);
   assert.equal(r.lastId, '');
   ok(b.call('create_task', Object.assign({}, base, { '到期日': '2026-04-01', '寫進日曆': true, '日曆': PERSONAL })));

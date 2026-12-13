@@ -83,7 +83,7 @@ test('任務：新增（含子任務、每週重複）、打勾完成會產生�
     await page.click('.sheet .chips.quick >> text=無日期');
     assert.equal(await page.inputValue('.sheet input[type=date] >> nth=0'), '');
     await page.click('.sheet .chips.quick >> text=明天');
-    await page.selectOption('.sheet select >> nth=1', 'week'); // 第 0 個是「所屬專案」
+    await page.selectOption('.sheet select:has(option[value=week])', 'week'); // 用選項找「重複」選單，不靠位置
     await page.click('.sheet [data-testid=form-save]');
     await page.waitForSelector('.sheet .notice.bad:has-text("星期幾")');
     await page.click('.sheet .wd-row .wd >> nth=1');
