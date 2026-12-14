@@ -352,6 +352,48 @@ test('任務：set_task_status 只改狀態（不蓋掉其他欄位）；重複�
   assert.equal(b.call('set_task_status', { '任務ID': 'T999', '狀態': '已完成' }).ok, false);
 });
 
+test('子任務（2.17.0）：set_subtask 只改一個子任務的完成（不蓋掉別台改的內容）、序號對不上用內容找、找不到報錯；set_task_status 帶「完成子任務」會全部勾掉', () => {
+  const b = loadBackend();
+  b.setup();
+  const id = b.call('create_task', { '任務名稱': '打包', '狀態': '待辦', '備註': '原本', '子任務': [{ '內容': 'a', '完成': false }, { '內容': 'b', '完成': false }] }).data.id;
+  const other = b.call('create_task', { '任務名稱': '別筆', '狀態': '待辦', '子任務': [{ '內容': 'a', '完成': false }] }).data.id;
+  // 別台改了備註
+  const t0 = b.call('tasks').data.find((x) => x['任務ID'] === id);
+  b.call('update_task', Object.assign({}, t0, { '備註': '別台改的' }));
+  let r = b.call('set_subtask', { '任務ID': id, '序號': 1, '內容': 'b', '完成': true });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.reload.name, 'project_task_bundle');
+  let t = b.call('tasks').data.find((x) => x['任務ID'] === id);
+  assert.deepEqual(t['子任務'], [{ '內容': 'a', '完成': false }, { '內容': 'b', '完成': true }]);
+  assert.equal(t['備註'], '別台改的', '其他欄位不能被蓋掉');
+  assert.equal(b.call('tasks').data.find((x) => x['任務ID'] === other)['子任務'][0]['完成'], false, '別筆任務的同名子任務不受影響');
+  // 別台在前面插了一個子任務：序號 0 對不上 → 用內容找到 a
+  t = b.call('tasks').data.find((x) => x['任務ID'] === id);
+  b.call('update_task', Object.assign({}, t, { '子任務': [{ '內容': 'new', '完成': false }].concat(t['子任務']) }));
+  r = b.call('set_subtask', { '任務ID': id, '序號': 0, '內容': 'a', '完成': true });
+  assert.equal(r.ok, true);
+  t = b.call('tasks').data.find((x) => x['任務ID'] === id);
+  assert.deepEqual(t['子任務'].map((x) => [x['內容'], x['完成']]), [['new', false], ['a', true], ['b', true]]);
+  // 取消勾選
+  b.call('set_subtask', { '任務ID': id, '序號': 2, '內容': 'b', '完成': false });
+  assert.equal(b.call('tasks').data.find((x) => x['任務ID'] === id)['子任務'][2]['完成'], false);
+  // 找不到
+  assert.equal(b.call('set_subtask', { '任務ID': id, '序號': 0, '內容': '不存在', '完成': true }).ok, false);
+  assert.equal(b.call('set_subtask', { '任務ID': 'T999', '序號': 0, '內容': 'a', '完成': true }).ok, false);
+  // 只改狀態（沒帶旗標）→ 子任務不動
+  b.call('set_task_status', { '任務ID': id, '狀態': '已完成' });
+  t = b.call('tasks').data.find((x) => x['任務ID'] === id);
+  assert.deepEqual(t['子任務'].map((x) => x['完成']), [false, true, false]);
+  b.call('set_task_status', { '任務ID': id, '狀態': '待辦' });
+  // 一起完成 → 全部勾掉，別筆不受影響
+  r = b.call('set_task_status', { '任務ID': id, '狀態': '已完成', '完成子任務': true });
+  assert.equal(r.ok, true);
+  t = b.call('tasks').data.find((x) => x['任務ID'] === id);
+  assert.equal(t['狀態'], '已完成');
+  assert.deepEqual(t['子任務'].map((x) => x['完成']), [true, true, true]);
+  assert.equal(b.call('tasks').data.find((x) => x['任務ID'] === other)['子任務'][0]['完成'], false);
+});
+
 test('寫入的回應直接附上該模組最新資料（reload），前端不用再打一次 bundle', () => {
   const b = loadBackend();
   b.setup();

@@ -275,6 +275,16 @@ svg.i.star-off { color: color-mix(in srgb, var(--sub) 45%, transparent); }
 /* 多選：選取框是圓的；選到的列有底色；底部一條操作列（蓋在分頁列上方），這時右下角的＋先收起來 */
 input[type=checkbox].pick-check { border-radius: 50%; }
 .task-row.picked { background: var(--accent-soft); border-radius: 10px; }
+/* 子任務：列右邊的進度鈕（點了在列表上展開）、展開後的勾選清單 */
+.sub-toggle { display: inline-flex; align-items: center; gap: 2px; flex: none; min-height: 32px; padding: 2px 10px 2px 6px; border-radius: 999px; border: 1px solid var(--line); background: none; color: var(--sub); font-size: 13px; font-variant-numeric: tabular-nums; }
+.sub-toggle .caret { transition: transform .15s ease; }
+.sub-toggle.open .caret { transform: rotate(90deg); }
+.sub-toggle.all { color: var(--accent-strong); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.sub-count { flex: none; }
+.sub-inline { padding: 0 0 8px 36px; }
+.sub-inline[hidden] { display: none; }
+.sub-line { display: flex; align-items: center; gap: 10px; padding: 5px 0; min-height: 36px; cursor: pointer; }
+.sub-line.done span { color: var(--sub); text-decoration: line-through; }
 .select-bar { position: fixed; left: 12px; right: 12px; bottom: calc(var(--tabbar-h) + 10px + env(safe-area-inset-bottom)); z-index: 22; display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow-md); font-weight: 600; }
 @media (min-width: 900px) { .select-bar { left: calc(var(--sidebar-w) + 32px); right: auto; width: min(836px, calc(100vw - var(--sidebar-w) - 64px)); bottom: 24px; } }
 body:has(.select-bar) .fab { display: none; }

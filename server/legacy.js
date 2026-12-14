@@ -719,6 +719,8 @@ function setTaskStatus_(p) {
   if (row === -1) throw new Error("找不到任務：" + id);
   var existing = sheet.getRange(row, 1, 1, 15).getValues()[0]; // A~O
   var previousStatus = existing[3];
+  // 2.17.0：勾主任務時選了「一起完成」→ 這筆底下的子任務全部標成完成（只改 C 欄，內容、順序不動）
+  if (newStatus === "已完成" && p["完成子任務"] === true) wbSetAllSubtasksDone_(ss.getSheetByName("子任務"), id);
   sheet.getRange(row, 4).setValue(newStatus);   // D欄：狀態
   sheet.getRange(row, 10).setValue(new Date()); // J欄：更新時間
   var nextTaskCreated = false;
@@ -741,6 +743,42 @@ function setTaskStatus_(p) {
   var res = { success: true, id: id, nextTaskCreated: nextTaskCreated };
   wbSyncTaskCalendarInto_(res, sheet, id);
   return res;
+}
+
+// 子任務表（A 任務ID、B 內容、C 完成）裡這筆任務的所有子任務都標成完成
+function wbSetAllSubtasksDone_(subSheet, id) {
+  if (!subSheet) return;
+  var data = subSheet.getDataRange().getValues();
+  for (var i = 1; i < data.length; i++) {
+    if (String(data[i][0]) === String(id) && data[i][2] !== true) subSheet.getRange(i + 1, 3).setValue(true);
+  }
+}
+
+// 2.17.0：任務列表上直接勾／取消一個子任務。只改那一個子任務的「完成」（C 欄），
+// 不帶整筆任務過來，避免用這台的舊資料蓋掉別台剛改的名稱、備註、其他子任務。
+// p = { 任務ID, 序號（第幾個子任務，從 0 起）, 內容（用來確認是同一個）, 完成 }
+// 序號那一個的內容對不上（別台剛增刪過子任務）就找內容一樣的；都找不到就報錯，請使用者重新整理。
+function setSubtaskDone_(p) {
+  var id = p && p["任務ID"];
+  if (!id) throw new Error("缺少任務ID");
+  var content = String((p["內容"] == null ? "" : p["內容"])).trim();
+  var idx = Number(p["序號"]);
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var taskSheet = ss.getSheetByName("任務");
+  var taskRow = findRowByIdText_(taskSheet, id);
+  if (taskRow === -1) throw new Error("找不到任務：" + id);
+  var subSheet = ss.getSheetByName("子任務");
+  var data = subSheet.getDataRange().getValues();
+  var mine = [];
+  for (var i = 1; i < data.length; i++) {
+    if (String(data[i][0]) === String(id)) mine.push({ row: i + 1, content: String(data[i][1] == null ? "" : data[i][1]).trim() });
+  }
+  var hit = (idx >= 0 && mine[idx] && mine[idx].content === content) ? mine[idx] : null;
+  if (!hit) hit = mine.filter(function (x) { return x.content === content; })[0] || null;
+  if (!hit) throw new Error("找不到這個子任務（可能在別台裝置改過了），請重新整理再試");
+  subSheet.getRange(hit.row, 3).setValue(p["完成"] === true);
+  taskSheet.getRange(taskRow, 10).setValue(new Date()); // J欄：更新時間
+  return { success: true, id: id };
 }
 
 // 一次改多筆任務的到期日（只動 E 到期日、J 更新時間，其他欄位不碰；重複規則不變）。

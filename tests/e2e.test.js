@@ -97,16 +97,75 @@ test('任務：新增（含子任務、每週重複）、打勾完成會產生�
     assert.deepEqual(JSON.parse(tasks[0]['重複規則']), { freq: 'week', interval: 1, weekdays: [1] });
 
     await page.click('.task-row input.big-check');
+    // 還有子任務沒完成 → 先問要不要一起完成（2.17.0）
+    await page.click('.sheet .btn-primary:has-text("一起完成")');
     await page.waitForFunction(() => document.querySelectorAll('.task-row').length === 1 && document.querySelector('.group.collapsed'));
     tasks = a.data().tasks;
     assert.equal(tasks.length, 2, '完成重複任務會產生下一筆');
     assert.equal(tasks.filter((t) => t['狀態'] === '已完成').length, 1);
+    assert.equal(tasks.find((t) => t['狀態'] === '已完成')['子任務'][0]['完成'], true, '一起完成會把子任務勾掉');
+    assert.equal(tasks.find((t) => t['狀態'] === '待辦')['子任務'][0]['完成'], false, '下一筆的子任務重設成沒完成');
 
     await page.click('.task-row .item-main');
     await page.click('.sheet button[aria-label=刪除]');
     await page.click('.sheet .btn-danger:has-text("刪除")');
     await page.waitForFunction(() => !document.querySelector('.task-row'));
     assert.equal(a.data().tasks.length, 1);
+  });
+});
+
+test('子任務（2.17.0）：列表右邊顯示進度、點了在列表上展開直接勾；勾主任務時還有沒完成的子任務會先問，取消就不改、一起完成全部勾掉', { skip }, async () => {
+  await withApp({ demo: false }, async (a) => {
+    const { page, s } = a;
+    const id = s.backend.call('create_task', { '任務名稱': '搬家打包', '狀態': '待辦', '子任務': [{ '內容': '買紙箱', '完成': false }, { '內容': '打包書', '完成': false }, { '內容': '貼標籤', '完成': false }] }).data.id;
+    await a.login();
+    await a.go('tasks');
+    const row = page.locator('.task-row:has-text("搬家打包")');
+    const toggle = row.locator('[data-testid=task-sub-toggle]');
+    assert.equal((await toggle.innerText()).trim(), '0/3');
+    assert.equal(await page.locator('[data-testid=task-sub-list]').isVisible(), false, '一開始收起來');
+    await toggle.click();
+    await page.waitForSelector('[data-testid=task-sub-list] >> text=打包書');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    // 在列表上直接勾子任務：不開編輯頁，只改那一個
+    await page.click('[data-testid=task-sub-list] .sub-line:has-text("買紙箱") input');
+    await page.waitForFunction(() => (document.querySelector('[data-testid=task-sub-toggle]') || {}).textContent.trim() === '1/3');
+    assert.equal(await page.locator('.sheet').count(), 0, '不會打開編輯頁');
+    const until = async (fn) => { for (let i = 0; i < 50 && !fn(); i++) await page.waitForTimeout(100); }; // 等背景送出寫進後端
+    const sub = () => a.data().tasks.find((x) => x['任務ID'] === id)['子任務'].map((x) => x['完成']);
+    await until(() => sub()[0] === true);
+    let t = a.data().tasks.find((x) => x['任務ID'] === id);
+    assert.deepEqual(t['子任務'].map((x) => x['完成']), [true, false, false]);
+    assert.equal(await page.locator('[data-testid=task-sub-list]').isVisible(), true, '重畫後還是展開的');
+    // 再點一次收起來
+    await toggle.click();
+    assert.equal(await page.locator('[data-testid=task-sub-list]').isVisible(), false);
+
+    // 勾主任務 → 問「還有 2 個子任務沒完成」；取消就什麼都不改
+    await row.locator('input.big-check').first().click();
+    await page.waitForSelector('.sheet:has-text("還有 2 個子任務沒完成，要一起完成嗎？")');
+    await page.click('.sheet .btn:has-text("取消")');
+    await page.waitForSelector('.sheet', { state: 'detached' });
+    assert.equal(await row.locator('input.big-check').first().isChecked(), false, '取消後框框跳回沒勾');
+    t = a.data().tasks.find((x) => x['任務ID'] === id);
+    assert.equal(t['狀態'], '待辦');
+    // 一起完成 → 主任務完成、子任務全部勾掉
+    await row.locator('input.big-check').first().click();
+    await page.click('.sheet .btn-primary:has-text("一起完成")');
+    await page.waitForFunction(() => document.querySelector('.group.collapsed[data-group=done]'));
+    await until(() => a.data().tasks.find((x) => x['任務ID'] === id)['狀態'] === '已完成');
+    t = a.data().tasks.find((x) => x['任務ID'] === id);
+    assert.equal(t['狀態'], '已完成');
+    assert.deepEqual(t['子任務'].map((x) => x['完成']), [true, true, true]);
+    // 子任務都完成了 → 直接勾不會問
+    const id2 = s.backend.call('create_task', { '任務名稱': '寄信', '狀態': '待辦', '子任務': [{ '內容': '寫好', '完成': true }] }).data.id;
+    await page.reload();
+    await page.waitForSelector('.task-row:has-text("寄信")');
+    await page.locator('.task-row:has-text("寄信") input.big-check').first().click();
+    await page.waitForTimeout(400);
+    assert.equal(await page.locator('.sheet').count(), 0, '沒有沒完成的子任務就不問');
+    await until(() => a.data().tasks.find((x) => x['任務ID'] === id2)['狀態'] === '已完成');
+    assert.equal(a.data().tasks.find((x) => x['任務ID'] === id2)['狀態'], '已完成');
   });
 });
 

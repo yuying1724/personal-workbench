@@ -34,6 +34,8 @@ const GROUPS = [
 let selecting = false;
 const selected = new Set();
 function exitSelect() { selecting = false; selected.clear(); }
+// 列表上展開子任務的任務（只記在記憶體，重新整理畫面時保持展開）
+const expandedSubs = new Set();
 window.addEventListener('hashchange', exitSelect);
 
 export function projectNameById(id) {
@@ -216,7 +218,6 @@ export function taskRow(t, groupKey, select) {
   if (t['優先順序']) meta.push(t['優先順序']);
   if ((t['分類'] || []).length) meta.push(t['分類'].join('、'));
   if (t['所屬專案']) { const n = projectNameById(t['所屬專案']); if (n) meta.push(h('span', { class: 'nowrap' }, icon('folder'), ' ', n)); }
-  if (subs.length) meta.push(`子任務 ${subs.filter((x) => x['完成']).length}/${subs.length}`);
   if (status && status !== '已完成' && status !== '待辦') meta.push(badge(status));
   const withDots = [];
   meta.forEach((m, i) => { if (i) withDots.push(' · '); withDots.push(m); });
@@ -226,14 +227,56 @@ export function taskRow(t, groupKey, select) {
   const check = select
     ? h('input', { type: 'checkbox', class: 'big-check pick-check', checked: picked, 'aria-label': '選取', 'data-testid': 'task-pick', onchange: () => select.toggle(t) })
     : h('input', { type: 'checkbox', class: 'big-check', checked: isDone, 'aria-label': '完成', onchange: (e) => toggleTaskDone(t, e.target.checked) });
-  return h('div', { class: 'item task-row' + (isDone ? ' done' : '') + (picked ? ' picked' : ''), 'data-id': t['任務ID'] },
+  // 子任務：右邊顯示進度（例如 1/3），點一下在列表上展開，直接勾，不用進編輯頁（多選模式時只顯示進度）
+  const subDone = subs.filter((x) => x['完成']).length;
+  const open = !select && subs.length > 0 && expandedSubs.has(t['任務ID']);
+  let subToggle = null, subBox = null;
+  if (subs.length) {
+    const label = `${subDone}/${subs.length}`;
+    subToggle = select
+      ? h('span', { class: 'sub-count muted small nowrap', 'data-testid': 'task-sub-count' }, label)
+      : h('button', { type: 'button', class: 'sub-toggle nowrap' + (subDone === subs.length ? ' all' : ''), 'data-testid': 'task-sub-toggle',
+        'aria-expanded': String(open), 'aria-label': `子任務 ${label}，${open ? '收起' : '展開'}`, onclick: (e) => {
+          const row = e.currentTarget.closest('.task-row');
+          const nowOpen = !expandedSubs.has(t['任務ID']);
+          if (nowOpen) expandedSubs.add(t['任務ID']); else expandedSubs.delete(t['任務ID']);
+          e.currentTarget.setAttribute('aria-expanded', String(nowOpen));
+          e.currentTarget.classList.toggle('open', nowOpen);
+          const box = row && row.nextElementSibling && row.nextElementSibling.classList.contains('sub-inline') ? row.nextElementSibling : null;
+          if (box) box.hidden = !nowOpen;
+        } }, icon('chevronRight', 'caret'), label);
+    if (open) subToggle.classList.add('open');
+    if (!select) {
+      subBox = h('div', { class: 'sub-inline', 'data-testid': 'task-sub-list', hidden: !open },
+        subs.map((st, i) => h('label', { class: 'sub-line' + (st['完成'] ? ' done' : '') },
+          h('input', { type: 'checkbox', class: 'big-check', checked: !!st['完成'], 'aria-label': '子任務完成：' + (st['內容'] || ''), onchange: (e) => toggleSubtaskDone(t, i, e.target.checked) }),
+          h('span', { class: 'wraptext' }, st['內容'] || ''))));
+    }
+  }
+  const row = h('div', { class: 'item task-row' + (isDone ? ' done' : '') + (picked ? ' picked' : ''), 'data-id': t['任務ID'] },
     check,
     h('button', { type: 'button', class: 'grow item-main', onclick: () => (select ? select.toggle(t) : openTaskForm(t['任務ID'])) },
       h('div', { class: 't wraptext' }, t['星標'] ? icon('starFill', 'star') : null, t['星標'] ? ' ' : null, t['任務名稱'] || '（未命名）',
         t['重複規則'] ? h('span', { class: 'muted', title: '重複：' + repeatRuleLabel(t['重複規則']) }, ' ', icon('repeat')) : null,
         t['寫進日曆'] === true && t['到期日'] ? h('span', { class: 'muted', title: '已寫進 Google 日曆', 'data-testid': 'task-cal-icon' }, ' ', icon('calendar')) : null),
       withDots.length ? h('div', { class: 's wraptext' }, withDots) : null),
+    subToggle,
     canSkipTask(t) && !select ? h('button', { type: 'button', class: 'icon-btn', title: '跳過本次', 'aria-label': '跳過本次', onclick: () => skipTask(t) }, icon('skip')) : null);
+  return subBox ? [row, subBox] : row;
+}
+
+/** 列表上直接勾／取消一個子任務：先改畫面、背景送出；後端只改這一個子任務的完成（不會蓋掉別台改過的其他內容） */
+export async function toggleSubtaskDone(t, index, checked) {
+  if (String(t['任務ID']).startsWith('tmp-')) { toast('這筆任務還在儲存中，請等幾秒再勾'); notify(); return; }
+  const st = (t['子任務'] || [])[index];
+  if (!st) { notify(); return; }
+  await write('set_subtask', { '任務ID': t['任務ID'], '序號': index, '內容': st['內容'], '完成': checked }, {
+    optimistic: () => {
+      const prev = st['完成'];
+      st['完成'] = checked;
+      return () => { st['完成'] = prev; };
+    },
+  });
 }
 
 /** 任務統計（跟後端 getTaskStats_ 是同一份程式：shared/logic.js），樂觀更新時在本機重算 */
@@ -251,13 +294,22 @@ export function recalcTaskStats() {
 /** 打勾／取消：先改畫面、背景送出；後端只改狀態（不會用這台裝置的舊資料蓋掉別台改過的內容）。有重複規則的話後端會自動產生下一筆 */
 export async function toggleTaskDone(t, checked, opts = {}) {
   if (String(t['任務ID']).startsWith('tmp-')) { toast('這筆任務還在儲存中，請等幾秒再打勾'); notify(); return; }
-  const r = await write('set_task_status', { '任務ID': t['任務ID'], '狀態': checked ? '已完成' : '待辦' }, {
+  // 還有子任務沒完成：先問要不要一起完成；按取消就什麼都不改（框框跳回沒勾）
+  const openSubs = checked ? (t['子任務'] || []).filter((x) => !x['完成']) : [];
+  if (openSubs.length) {
+    const ok = await confirmDialog({ title: '還有子任務沒完成', message: `還有 ${openSubs.length} 個子任務沒完成，要一起完成嗎？`, confirmText: '一起完成' });
+    if (!ok) { notify(); return; } // 重畫一次讓框框跳回沒勾
+  }
+  const payload = { '任務ID': t['任務ID'], '狀態': checked ? '已完成' : '待辦' };
+  if (openSubs.length) payload['完成子任務'] = true;
+  const r = await write('set_task_status', payload, {
     toast: opts.toast || (checked ? '已完成' : '已改回待辦'),
     optimistic: () => {
       const prev = t['狀態'], prevStats = state.data.taskStats;
       t['狀態'] = checked ? '已完成' : '待辦';
+      openSubs.forEach((x) => { x['完成'] = true; });
       state.data.taskStats = computeTaskStats(state.data.tasks);
-      return () => { t['狀態'] = prev; state.data.taskStats = prevStats; };
+      return () => { t['狀態'] = prev; openSubs.forEach((x) => { x['完成'] = false; }); state.data.taskStats = prevStats; };
     },
   });
   if (r && r.nextTaskCreated) setTimeout(() => toast('已自動產生下一次的任務'), 400);
