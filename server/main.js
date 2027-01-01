@@ -86,9 +86,10 @@ function financeTestText_() {
   return '連線成功。財務系統現在要處理 ' + r.count + ' 件' + (r.lines.length ? '：\n' + r.lines.slice(0, 6).join('\n') : '。') + '\n\n打開工作台的總覽就會看到這張卡。';
 }
 
-/** 每小時排程：到了各支手機各時段設定的時間，有事就推播通知（詳見 WbPush）；順便更新晨報摘要試算表（詳見 WbDigest） */
+/** 每小時排程：到了各支手機各時段設定的時間，有事就推播通知（詳見 WbPush）；順便更新晨報摘要試算表（詳見 WbDigest）；每天第一次先刪掉過期的讀墨券（詳見 WbCoupons） */
 function pushJob() {
   var now = WbClock.now();
+  WbCoupons.runHourly(now); // 放最前面：推播和摘要就不會再列出剛過期的券（不會丟錯）
   try { WbPush.runHourly(now); } catch (e) { try { Logger.log('推播排程失敗：' + (e && e.stack ? e.stack : e)); } catch (x) { /* ignore */ } }
   WbDigest.runHourly(now);
 }
