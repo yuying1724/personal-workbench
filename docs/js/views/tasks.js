@@ -9,7 +9,7 @@ import {
   todayStr, thisSundayStr, dateLabel, decodeRepeatRule, encodeRepeatRule, repeatRuleLabel, canSkipTask, uniqueValues, TASK_CLOSED,
 } from '../util.js';
 import {
-  pageHead, stats, empty, viewState, searchBox, filterSelect, textField, dateField, selectField, checkField, multiChips, field, weekdayPicker, formFooter, errorBanner, badge,
+  pageHead, stats, empty, viewState, searchBox, mountList, filterSelect, textField, dateField, selectField, checkField, multiChips, field, weekdayPicker, formFooter, errorBanner, badge,
 } from './common.js';
 
 const DEFAULT_TASK_CAT = '代辦清單'; // 新增任務時預設選起來的分類
@@ -101,7 +101,7 @@ export function renderTasks(root) {
       const next = new Set(catSet); if (next.has(c)) next.delete(c); else next.add(c); vs.set({ cats: [...next] });
     } }, c)));
 
-  mount(root,
+  mountList(root,
     pageHead(systemName('任務', '任務'), tasks.length ? selectBtn : null),
     stats([['總任務數', s.total ?? 0], ['已完成', s.completed ?? 0, ` / ${s.total ?? 0}`], ['逾期', s.overdue ?? 0], ['3 天內到期', s.dueSoon ?? 0], ['星標未完成', s.starredOpen ?? 0]]),
     h('div', { class: 'toolbar' },

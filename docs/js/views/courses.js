@@ -1,10 +1,10 @@
-import { h, mount } from '../dom.js';
+import { h } from '../dom.js';
 import { icon } from '../icons.js';
 import { state } from '../store.js';
 import { saveRow, deleteRow, systemName } from '../data.js';
 import { openSheet, confirmDialog, withBusy, errorText } from '../ui.js';
 import { uniqueValues, sortRows, todayStr, pct, safeUrl } from '../util.js';
-import { pageHead, stats, empty, viewState, searchBox, filterSelect, textField, dateField, selectField, multiChips, formFooter, errorBanner, progress, badge, field } from './common.js';
+import { pageHead, stats, empty, viewState, searchBox, mountList, filterSelect, textField, dateField, selectField, multiChips, formFooter, errorBanner, progress, badge, field } from './common.js';
 
 const SORTS = [['進度', '進度（高→低）'], ['優先順序', '優先順序'], ['開始日期', '開始日期'], ['課程名稱', '名稱']];
 
@@ -23,7 +23,7 @@ export function renderCourses(root) {
   });
   rows = sortRows(rows, f.sort, f.sort === '進度' ? -1 : 1);
 
-  mount(root,
+  mountList(root,
     pageHead(systemName('課程', '課程')),
     stats([['總課程數', s.total ?? 0], ['平均進度', pct(s.avgProgressPercent), '%'], ['已完成', s.completed ?? 0, ` / ${s.total ?? 0}`]]),
     h('div', { class: 'toolbar' },

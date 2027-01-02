@@ -4,7 +4,7 @@ import { state } from '../store.js';
 import { write, saveRow, deleteRow, systemName } from '../data.js';
 import { openSheet, confirmDialog, toast } from '../ui.js';
 import { safeUrl } from '../util.js';
-import { pageHead, stats, empty, viewState, searchBox, filterSelect, textField, selectField, multiChips, segField, field, formFooter, errorBanner, progress, badge } from './common.js';
+import { pageHead, stats, empty, viewState, searchBox, mountList, filterSelect, textField, selectField, multiChips, segField, field, formFooter, errorBanner, progress, badge } from './common.js';
 
 /**
  * 想看清單（電影／影集／動畫…）：想看 → 在看 → 看完。
@@ -152,7 +152,7 @@ export function renderWatch(root) {
     types.map((t) => h('button', { type: 'button', class: 'chip' + (f.type === t ? ' on' : ''), 'data-type': t, onclick: () => vs.set({ type: f.type === t ? '' : t }) }, t)));
   const pickBtn = h('button', { type: 'button', class: 'btn btn-sm', 'data-testid': 'watch-pick', onclick: () => openPick(groups['想看']) }, icon('shuffle'), '幫我挑一部');
 
-  mount(root,
+  mountList(root,
     pageHead(systemName('想看清單', '想看清單'), list.length ? pickBtn : null),
     stats([['想看', s.want ?? 0], ['在看', s.watching ?? 0], ['看完', s.done ?? 0]]),
     h('div', { class: 'toolbar' },

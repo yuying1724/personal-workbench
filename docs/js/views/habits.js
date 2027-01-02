@@ -7,7 +7,7 @@ import { habitFreqLabel, uniqueValues, HABIT_TIME_OPTIONS, HABIT_TIME_ICON, toda
 import { heatmap, heatLegend, isRequiredDay, valueText, doneDays } from './heatmap.js';
 import WbLogic from '../shared-logic.js';
 import {
-  pageHead, stats, empty, viewState, searchBox, filterSelect, textField, selectField, checkField, segField, weekdayPicker, formFooter, errorBanner,
+  pageHead, stats, empty, viewState, searchBox, mountList, filterSelect, textField, selectField, checkField, segField, weekdayPicker, formFooter, errorBanner,
 } from './common.js';
 
 function tierBadge(tier) {
@@ -226,7 +226,7 @@ export function renderHabitAdmin(root) {
     if (f.st === 'archived' && hb['狀態'] !== '封存') return false;
     return true;
   });
-  mount(root,
+  mountList(root,
     pageHead('習慣管理'),
     h('p', { class: 'muted small' }, '新增、編輯、封存習慣。設定好之後，回到「習慣」頁每天打卡就好。'),
     h('div', { class: 'toolbar' },

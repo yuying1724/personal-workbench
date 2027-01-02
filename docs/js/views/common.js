@@ -1,9 +1,10 @@
 // 各頁共用的小元件
-import { h } from '../dom.js';
+import { h, mount } from '../dom.js';
 import { icon } from '../icons.js';
 import { prefs } from '../store.js';
 import { reloadAll, TABS, parseRoute } from '../app.js';
 import { dateLabel, todayStr } from '../util.js';
+import { bindSearchInput, replaceAround } from '../search-input.js';
 
 export function pageHead(title, ...extra) {
   const btn = h('button', { class: 'icon-btn', 'aria-label': '重新整理', title: '重新整理', onclick: (e) => reloadAll(e.currentTarget) }, icon('refresh'));
@@ -48,11 +49,25 @@ export function viewState(key, defaults, rerender) {
   };
 }
 
+const searchHandlers = new WeakMap(); // 搜尋框 → 目前這次畫面的 onInput
+
 export function searchBox(value, placeholder, onInput) {
   const inp = h('input', { type: 'search', value: value || '', placeholder, 'aria-label': placeholder });
-  let t = null;
-  inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => onInput(inp.value), 250); });
+  searchHandlers.set(inp, onInput);
+  bindSearchInput(inp, (q) => searchHandlers.get(inp)(q));
   return h('div', { class: 'search' }, icon('search'), inp);
+}
+
+/** 有搜尋框的列表頁用這個代替 mount：正在搜尋框打字時，保留同一個輸入框（游標、輸入法、手機鍵盤都不中斷） */
+export function mountList(root, ...children) {
+  const cur = root.querySelector('.search input');
+  if (!cur || cur !== document.activeElement) return mount(root, ...children);
+  const next = h('div', null, ...children);
+  const fresh = next.querySelector('.search input');
+  if (!fresh || fresh.placeholder !== cur.placeholder) return mount(root, [...next.childNodes]); // 換到別頁了
+  searchHandlers.set(cur, searchHandlers.get(fresh));
+  replaceAround(root, next, cur, fresh);
+  return root;
 }
 
 /** 下拉篩選：options 是字串陣列或 [value, label] */

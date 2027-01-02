@@ -1,10 +1,10 @@
-import { h, mount } from '../dom.js';
+import { h } from '../dom.js';
 import { icon } from '../icons.js';
 import { state } from '../store.js';
 import { saveRow, deleteRow, systemName, reload } from '../data.js';
 import { openSheet, confirmDialog, withBusy, errorText, toast } from '../ui.js';
 import { uniqueValues, sortRows, daysUntilLabel, dateLabel, todayStr, money, safeUrl } from '../util.js';
-import { pageHead, stats, empty, viewState, searchBox, filterSelect, textField, dateField, selectField, checkField, multiChips, formFooter, errorBanner, badge } from './common.js';
+import { pageHead, stats, empty, viewState, searchBox, mountList, filterSelect, textField, dateField, selectField, checkField, multiChips, formFooter, errorBanner, badge } from './common.js';
 
 const SORTS = [['下次付款日', '下次付款日'], ['每月金額', '每月金額（高→低）'], ['總計花費', '總計花費（高→低）'], ['產品', '名稱']];
 
@@ -79,7 +79,7 @@ export function renderSubs(root) {
   rows = sortRows(rows, f.sort, ['每月金額', '總計花費'].includes(f.sort) ? -1 : 1);
   const upcoming = s.upcomingPayments || [];
 
-  mount(root,
+  mountList(root,
     pageHead(systemName('訂閱服務', '訂閱')),
     financeBar(s),
     stats([['每月總支出', money(s.totalMonthlySpend)], ['使用中', s.activeCount ?? 0], ['已取消', s.canceledCount ?? 0], ['即將付款', upcoming.length], ['費用偏高提醒', (s.costWarnings || []).length]]),

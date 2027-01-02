@@ -4,7 +4,7 @@ import { state, subscribe } from '../store.js';
 import { saveRow, deleteRow, systemName } from '../data.js';
 import { openSheet, confirmDialog, withBusy, errorText } from '../ui.js';
 import { uniqueValues, sortRows, dateLabel, todayStr, TASK_CLOSED } from '../util.js';
-import { pageHead, stats, empty, viewState, searchBox, filterSelect, textField, dateField, selectField, formFooter, errorBanner, progress, badge } from './common.js';
+import { pageHead, stats, empty, viewState, searchBox, mountList, filterSelect, textField, dateField, selectField, formFooter, errorBanner, progress, badge } from './common.js';
 import { taskRow, openTaskForm } from './tasks.js';
 
 export function projectSummary() {
@@ -33,7 +33,7 @@ export function renderProjects(root) {
   rows = sortRows(rows, f.sort, f.sort === '完成度Percent' ? -1 : 1);
   const ps = projectSummary();
 
-  mount(root,
+  mountList(root,
     pageHead(systemName('專案', '專案')),
     stats([['總專案數', ps.total], ['平均完成度', ps.avgPct, '%'], ['已完成', ps.doneCount, ` / ${ps.total}`], ['含逾期任務', ps.overdueTasks]]),
     h('div', { class: 'toolbar' },
